@@ -1,0 +1,339 @@
+import os
+import logging
+import numpy as np
+import nibabel as nib
+from typing import Tuple, Optional, Dict, Any
+from dataclasses import dataclass
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass
+class TACData:
+    time_points: np.ndarray
+    striatum_tac: np.ndarray
+    reference_tac: np.ndarray
+    frame_durations: np.ndarray
+    voxel_count_striatum: int
+    voxel_count_reference: int
+    image_shape: Tuple[int, ...]
+    affine: np.ndarray
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            'time_points': self.time_points.tolist(),
+            'striatum_tac': self.striatum_tac.tolist(),
+            'reference_tac': self.reference_tac.tolist(),
+            'frame_durations': self.frame_durations.tolist(),
+            'voxel_count_striatum': int(self.voxel_count_striatum),
+            'voxel_count_reference': int(self.voxel_count_reference),
+            'image_shape': list(self.image_shape),
+        }
+
+
+class PETProcessor:
+    STRIATUM_RADIUS_RATIO = 0.08
+    REFERENCE_RADIUS_RATIO = 0.06
+
+    def __init__(self):
+        self._nifti_img = None
+        self._data_4d = None
+        self._affine = None
+        self._header = None
+
+    def load_nifti(self, file_path: str) -> None:
+        if not os.path.exists(file_path):
+            raise FileNotFoundError(f"NIfTI文件不存在: {file_path}")
+        logger.info(f"加载NIfTI文件: {file_path}")
+        self._nifti_img = nib.load(file_path)
+        self._data_4d = self._nifti_img.get_fdata()
+        self._affine = self._nifti_img.affine
+        self._header = self._nifti_img.header
+        logger.info(f"数据维度: {self._data_4d.shape}, dtype: {self._data_4d.dtype}")
+
+    def load_nifti_from_bytes(self, data_bytes: bytes) -> None:
+        from io import BytesIO
+        file_map = nib.FileHolder(fileobj=BytesIO(data_bytes))
+        self._nifti_img = nib.Nifti1Image.from_file_map({'image': file_map})
+        self._data_4d = self._nifti_img.get_fdata()
+        self._affine = self._nifti_img.affine
+        self._header = self._nifti_img.header
+        logger.info(f"从字节加载数据维度: {self._data_4d.shape}")
+
+    def _validate_data(self) -> None:
+        if self._data_4d is None:
+            raise ValueError("数据未加载，请先调用load_nifti()")
+        if self._data_4d.ndim < 3:
+            raise ValueError(f"数据维度错误: {self._data_4d.ndim}D，至少需要3D")
+
+    def _get_num_frames(self) -> int:
+        self._validate_data()
+        if self._data_4d.ndim == 4:
+            return self._data_4d.shape[3]
+        return 1
+
+    def _get_3d_shape(self) -> Tuple[int, int, int]:
+        self._validate_data()
+        return tuple(self._data_4d.shape[:3])
+
+    def _extract_frame_times(self, num_frames: int) -> Tuple[np.ndarray, np.ndarray]:
+        frame_durations = None
+        time_points = None
+
+        try:
+            if self._header is not None:
+                if hasattr(self._header, 'get_frame_duration'):
+                    durations = []
+                    for i in range(num_frames):
+                        try:
+                            d = self._header.get_frame_duration(i)
+                            durations.append(float(d))
+                        except Exception:
+                            break
+                    if len(durations) == num_frames:
+                        frame_durations = np.array(durations, dtype=np.float64)
+
+                if frame_durations is None and 'descrip' in self._header:
+                    descrip = str(self._header['descrip'])
+                    if 'frame_duration' in descrip.lower():
+                        pass
+        except Exception as e:
+            logger.warning(f"从header读取frame信息失败: {e}")
+
+        if frame_durations is None:
+            default_durations = [30, 30, 30, 30, 60, 60, 60, 120, 120, 120,
+                                 240, 240, 240, 300, 300, 300]
+            if num_frames <= len(default_durations):
+                frame_durations = np.array(default_durations[:num_frames], dtype=np.float64)
+            else:
+                frame_durations = np.full(num_frames, 60.0, dtype=np.float64)
+
+        mid_frames = np.cumsum(frame_durations) - frame_durations / 2.0
+        start_frames = np.concatenate([[0.0], np.cumsum(frame_durations[:-1])])
+        time_points = start_frames / 60.0
+
+        return time_points, frame_durations
+
+    def _create_striatum_mask(self, shape_3d: Tuple[int, int, int]) -> np.ndarray:
+        mask = np.zeros(shape_3d, dtype=np.uint8)
+        X, Y, Z = shape_3d
+        cx, cy, cz = X // 2, int(Y * 0.55), Z // 2
+        r = max(2, int(min(X, Y, Z) * self.STRIATUM_RADIUS_RATIO))
+
+        for dx, offset in [(-int(X * 0.18), 1), (int(X * 0.18), 2)]:
+            x0, x1 = max(0, cx + dx - r), min(X, cx + dx + r + 1)
+            y0, y1 = max(0, cy - r), min(Y, cy + r + 1)
+            z0, z1 = max(0, cz - r), min(Z, cz + r + 1)
+            for x in range(x0, x1):
+                for y in range(y0, y1):
+                    for z in range(z0, z1):
+                        dist = np.sqrt((x - (cx + dx)) ** 2 + (y - cy) ** 2 + (z - cz) ** 2)
+                        if dist <= r:
+                            mask[x, y, z] = offset
+        return mask
+
+    def _create_reference_mask(self, shape_3d: Tuple[int, int, int]) -> np.ndarray:
+        mask = np.zeros(shape_3d, dtype=np.uint8)
+        X, Y, Z = shape_3d
+        cx, cy, cz = X // 2, int(Y * 0.72), Z // 2
+        r = max(2, int(min(X, Y, Z) * self.REFERENCE_RADIUS_RATIO))
+
+        x0, x1 = max(0, cx - r), min(X, cx + r + 1)
+        y0, y1 = max(0, cy - r), min(Y, cy + r + 1)
+        z0, z1 = max(0, cz - r), min(Z, cz + r + 1)
+
+        for x in range(x0, x1):
+            for y in range(y0, y1):
+                for z in range(z0, z1):
+                    dist = np.sqrt((x - cx) ** 2 + (y - cy) ** 2 + (z - cz) ** 2)
+                    if dist <= r:
+                        mask[x, y, z] = 1
+        return mask
+
+    def _compute_mask_mean(self, mask: np.ndarray, region_label: Optional[int] = None) -> Tuple[np.ndarray, int]:
+        if region_label is not None:
+            region_mask = (mask == region_label)
+        else:
+            region_mask = mask > 0
+
+        num_frames = self._get_num_frames()
+        n_voxels = int(np.sum(region_mask))
+
+        if n_voxels == 0:
+            logger.warning(f"区域无体素，返回全零曲线")
+            return np.zeros(num_frames, dtype=np.float64), 0
+
+        if self._data_4d.ndim == 4:
+            data_masked = self._data_4d[region_mask, :]
+            tac = np.mean(data_masked, axis=0).astype(np.float64)
+        else:
+            tac = np.array([float(np.mean(self._data_4d[region_mask]))], dtype=np.float64)
+
+        if np.any(np.isnan(tac)) or np.any(np.isinf(tac)):
+            tac = np.nan_to_num(tac, nan=0.0, posinf=0.0, neginf=0.0)
+
+        return tac, n_voxels
+
+    def extract_tacs(self) -> TACData:
+        self._validate_data()
+
+        num_frames = self._get_num_frames()
+        shape_3d = self._get_3d_shape()
+        time_points, frame_durations = self._extract_frame_times(num_frames)
+
+        logger.info(f"提取TAC曲线: {num_frames}帧, 图像尺寸={shape_3d}")
+
+        striatum_mask = self._create_striatum_mask(shape_3d)
+        reference_mask = self._create_reference_mask(shape_3d)
+
+        left_striatum_tac, n_left = self._compute_mask_mean(striatum_mask, 1)
+        right_striatum_tac, n_right = self._compute_mask_mean(striatum_mask, 2)
+        reference_tac, n_ref = self._compute_mask_mean(reference_mask, 1)
+
+        n_striatum_total = n_left + n_right
+        if n_striatum_total > 0:
+            striatum_tac = (left_striatum_tac * n_left + right_striatum_tac * n_right) / n_striatum_total
+        else:
+            striatum_tac = (left_striatum_tac + right_striatum_tac) / 2.0
+            n_striatum_total = 1
+            logger.warning("纹状体无体素，使用左右均值作为替代")
+
+        if n_ref == 0:
+            logger.warning("参考区域无体素，使用小脑替代区域或全局均值")
+            global_mask = np.ones(shape_3d, dtype=np.uint8)
+            reference_tac, n_ref = self._compute_mask_mean(global_mask)
+
+        if num_frames == 1:
+            time_points = np.array([0.5], dtype=np.float64)
+            frame_durations = np.array([60.0], dtype=np.float64)
+
+        if len(time_points) < num_frames:
+            time_points = np.pad(time_points, (0, num_frames - len(time_points)),
+                                 mode='edge')
+            time_points[-1] = time_points[-2] + 1.0 if len(time_points) > 1 else 1.0
+
+        return TACData(
+            time_points=time_points,
+            striatum_tac=striatum_tac,
+            reference_tac=reference_tac,
+            frame_durations=frame_durations,
+            voxel_count_striatum=n_striatum_total,
+            voxel_count_reference=n_ref,
+            image_shape=shape_3d,
+            affine=self._affine if self._affine is not None else np.eye(4),
+        )
+
+    @staticmethod
+    def generate_synthetic_pet(save_path: Optional[str] = None,
+                               num_frames: int = 16,
+                               shape: Tuple[int, int, int] = (32, 32, 32),
+                               noise_level: float = 0.05,
+                               seed: int = 42) -> Tuple[str, TACData]:
+        np.random.seed(seed)
+        processor = PETProcessor()
+
+        time_points = np.array([0.25, 0.75, 1.25, 1.75, 2.5, 3.5, 4.5, 6.0,
+                                8.0, 10.0, 13.0, 17.0, 21.0, 27.5, 37.5, 47.5],
+                               dtype=np.float64)
+        time_points = time_points[:num_frames] if num_frames <= len(time_points) else \
+            np.linspace(0, num_frames * 1.5, num_frames)
+
+        frame_durations = np.array([30, 30, 30, 30, 60, 60, 60, 120, 120, 120,
+                                    240, 240, 240, 300, 300, 300], dtype=np.float64)
+        frame_durations = frame_durations[:num_frames]
+
+        true_K1, true_k2, true_k3, true_k4 = 0.12, 0.08, 0.04, 0.006
+        true_Vb = 0.05
+
+        def plasma_input(t):
+            return 8.0 * t * np.exp(-t / 3.0) + 1.5 * (1.0 - np.exp(-t / 15.0)) * np.exp(-t / 80.0)
+
+        def simulate_2tcm(t, Cp, K1, k2, k3, k4, Vb):
+            dt = np.diff(np.concatenate([[0], t]))
+            Cp_int = np.cumsum(Cp * dt)
+            Cp_int2 = np.zeros_like(t)
+            for i in range(len(t)):
+                Cp_int2[i] = np.trapz(Cp[:i + 1] * np.exp(-(k3 + k4) * (t[i] - t[:i + 1])),
+                                      t[:i + 1]) if i > 0 else 0
+            C1 = K1 * np.exp(-k2 * t) * np.convolve(Cp, np.exp(k2 * t), mode='full')[:len(t)] * dt[0]
+            C2 = (K1 * k3 / (k3 + k4 - k2)) * (
+                    np.exp(-k2 * t) * np.convolve(Cp, np.exp(k2 * t), mode='full')[:len(t)] -
+                    np.exp(-(k3 + k4) * t) * np.convolve(Cp, np.exp((k3 + k4) * t), mode='full')[:len(t)]
+            ) * dt[0]
+            Ct = (1 - Vb) * (C1 + C2) + Vb * Cp
+            return Ct
+
+        Cp = plasma_input(time_points)
+        striatum_true = simulate_2tcm(time_points, Cp, true_K1, true_k2, true_k3, true_k4, true_Vb)
+        reference_true = simulate_2tcm(time_points, Cp, true_K1 * 0.9, true_k2 * 1.1, 0.001, 0.0001, true_Vb)
+
+        striatum_tac = striatum_true * (1 + np.random.normal(0, noise_level, num_frames))
+        reference_tac = reference_true * (1 + np.random.normal(0, noise_level, num_frames))
+        striatum_tac = np.maximum(striatum_tac, 0.01)
+        reference_tac = np.maximum(reference_tac, 0.01)
+
+        data_4d = np.zeros(shape + (num_frames,), dtype=np.float32)
+        X, Y, Z = shape
+
+        mask_cortex = np.zeros(shape, dtype=bool)
+        cx, cy, cz = X // 2, Y // 2, Z // 2
+        for x in range(X):
+            for y in range(Y):
+                for z in range(Z):
+                    r = np.sqrt(((x - cx) / (X * 0.45)) ** 2 +
+                                ((y - cy) / (Y * 0.40)) ** 2 +
+                                ((z - cz) / (Z * 0.45)) ** 2)
+                    if r <= 1.0:
+                        mask_cortex[x, y, z] = True
+
+        for f in range(num_frames):
+            frame = np.zeros(shape, dtype=np.float32)
+            frame[mask_cortex] = reference_tac[f] * (0.8 + 0.4 * np.random.rand(mask_cortex.sum()))
+
+            for dx, sign in [(-int(X * 0.18), 1.0), (int(X * 0.18), 0.95)]:
+                r_st = max(2, int(min(X, Y, Z) * 0.08))
+                for x in range(max(0, cx + dx - r_st), min(X, cx + dx + r_st + 1)):
+                    for y in range(max(0, cy - r_st), min(Y, cy + r_st + 1)):
+                        for z in range(max(0, cz - r_st), min(Z, cz + r_st + 1)):
+                            dist = np.sqrt((x - (cx + dx)) ** 2 + (y - cy) ** 2 + (z - cz) ** 2)
+                            if dist <= r_st:
+                                decay = np.exp(-dist / (r_st * 0.6))
+                                frame[x, y, z] = striatum_tac[f] * sign * decay
+
+            data_4d[..., f] = frame
+
+        affine = np.array([
+            [2.0, 0, 0, -X],
+            [0, 2.0, 0, -Y],
+            [0, 0, 2.0, -Z],
+            [0, 0, 0, 1]
+        ], dtype=np.float64)
+
+        img = nib.Nifti1Image(data_4d, affine)
+
+        if save_path is None:
+            save_dir = os.path.join(os.path.dirname(__file__), '..', 'media', 'test')
+            os.makedirs(save_dir, exist_ok=True)
+            save_path = os.path.join(save_dir, f'synthetic_pet_{seed}_{num_frames}frames.nii.gz')
+
+        nib.save(img, save_path)
+        logger.info(f"合成PET数据已保存: {save_path}")
+
+        tac_data = TACData(
+            time_points=time_points,
+            striatum_tac=striatum_tac,
+            reference_tac=reference_tac,
+            frame_durations=frame_durations,
+            voxel_count_striatum=2 * int((4 / 3) * np.pi * (max(2, int(min(X, Y, Z) * 0.08))) ** 3 * 0.6),
+            voxel_count_reference=int(mask_cortex.sum() * 0.03),
+            image_shape=shape,
+            affine=affine,
+        )
+
+        return save_path, tac_data
+
+
+def process_pet_file(file_path: str) -> TACData:
+    processor = PETProcessor()
+    processor.load_nifti(file_path)
+    return processor.extract_tacs()
