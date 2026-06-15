@@ -290,13 +290,18 @@ export default function TaskDetailPage() {
         {task.status !== 'COMPLETED' && task.status !== 'FAILED' && (
           <div style={{ marginTop: 24 }}>
             <Progress
-              percent={Math.min(100, Math.round(currentStep / 4 * 100))}
+              percent={task.status === 'PROCESSING' ? (task.progress_percent || 0) : Math.min(100, Math.round(currentStep / 4 * 100))}
               status={task.status === 'FAILED' ? 'exception' : 'active'}
               strokeColor={{
                 '0%': '#108ee9',
                 '100%': '#87d068',
               }}
             />
+            {task.status === 'PROCESSING' && task.progress_message && (
+              <div style={{ textAlign: 'center', marginTop: 8, fontSize: 13, color: '#1677ff' }}>
+                <SyncOutlined spin /> {task.progress_message}
+              </div>
+            )}
             <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 12 }}>
               {PROCESS_STEPS.map((step, idx) => (
                 <div

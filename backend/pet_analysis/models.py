@@ -61,6 +61,8 @@ class PETTask(models.Model):
     celery_task_id = models.CharField(max_length=64, verbose_name='Celery任务ID', blank=True, db_index=True)
     batch_task = models.ForeignKey('BatchTask', on_delete=models.SET_NULL, null=True, blank=True,
                                    related_name='tasks', verbose_name='所属批量任务')
+    progress = models.FloatField(default=0.0, verbose_name='处理进度 (0-1)')
+    progress_message = models.CharField(max_length=256, blank=True, verbose_name='进度消息')
     created_at = models.DateTimeField(auto_now_add=True, verbose_name='创建时间', db_index=True)
     started_at = models.DateTimeField(null=True, blank=True, verbose_name='开始时间')
     completed_at = models.DateTimeField(null=True, blank=True, verbose_name='完成时间')

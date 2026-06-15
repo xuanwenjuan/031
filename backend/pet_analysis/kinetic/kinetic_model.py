@@ -337,38 +337,118 @@ class TwoCompartmentModel:
             logger.error(f"LM拟合失败: {e}")
             raise
 
-    def fit_with_multistart(self, n_starts=8, seed=42, **fit_kwargs):
+    def fit_with_multistart(self, n_starts=5, seed=42, **fit_kwargs):
+        """
+        多起点随机初始化拟合，避免局部最优
+
+        Args:
+            n_starts: 起点数量，默认5组
+            seed: 随机种子
+            **fit_kwargs: 传递给levenberg_marquardt_fit的参数
+
+        Returns:
+            最优拟合结果（基于AICc选择）
+        """
         rng = np.random.RandomState(seed)
-        best_result = None
-        best_r2 = -float('inf')
+        all_results = []
         bounds_np = self.DEFAULT_PARAM_BOUNDS_NP
+
         for start_idx in range(n_starts):
             if start_idx == 0:
                 init = self.DEFAULT_INITIAL_PARAMS.copy()
             else:
-                init = {}
-                for name in self.PARAM_NAMES:
-                    lo, hi = bounds_np[name]
-                    if name == 'Vb':
-                        init[name] = 0.05
-                    else:
-                        log_lo = np.log10(lo)
-                        log_hi = np.log10(hi)
-                        mid = (log_lo + log_hi) / 2.0
-                        spread = 0.35 * (log_hi - log_lo)
-                        log_val = mid + rng.uniform(-spread, spread)
-                        init[name] = float(10.0 ** log_val)
-                        init[name] = np.clip(init[name], lo, hi)
+                init = self._generate_random_initial_params(rng, bounds_np)
+
             try:
                 result = self.levenberg_marquardt_fit(initial_params=init, **fit_kwargs)
-                if result.r_squared > best_r2:
-                    best_r2 = result.r_squared
-                    best_result = result
+                all_results.append(result)
             except Exception as e:
                 logger.warning(f"多起点{start_idx + 1}失败: {e}")
-        if best_result is None:
+
+        if not all_results:
             raise RuntimeError("所有拟合起点均失败")
+
+        best_result = self._select_best_result(all_results)
+        best_result.n_iterations = sum(r.n_iterations for r in all_results)
+        logger.info(f"多起点拟合完成: {len(all_results)}/{n_starts}成功, "
+                    f"最优R²={best_result.r_squared:.4f}, AICc={best_result.aicc:.2f}")
         return best_result
+
+    def _generate_random_initial_params(self, rng, bounds_np):
+        """生成随机初始参数，使用对数空间均匀采样以覆盖更广范围"""
+        init = {}
+        for name in self.PARAM_NAMES:
+            lo, hi = bounds_np[name]
+            if name == 'Vb':
+                init[name] = float(rng.uniform(0.02, 0.08))
+            else:
+                log_lo = np.log10(lo) if lo > 0 else -5.0
+                log_hi = np.log10(hi) if hi > 0 else 0.0
+
+                mid = (log_lo + log_hi) / 2.0
+                spread = 0.5 * (log_hi - log_lo)
+                log_val = mid + rng.uniform(-spread, spread)
+                init[name] = float(10.0 ** log_val)
+                init[name] = float(np.clip(init[name], lo, hi))
+
+        if self._is_param_valid(init):
+            return init
+
+        for _ in range(10):
+            init_candidate = {}
+            for name in self.PARAM_NAMES:
+                lo, hi = bounds_np[name]
+                if name == 'Vb':
+                    init_candidate[name] = float(rng.uniform(0.02, 0.08))
+                else:
+                    log_lo = np.log10(lo) if lo > 0 else -5.0
+                    log_hi = np.log10(hi) if hi > 0 else 0.0
+                    log_val = rng.uniform(log_lo, log_hi)
+                    init_candidate[name] = float(10.0 ** log_val)
+                    init_candidate[name] = float(np.clip(init_candidate[name], lo, hi))
+            if self._is_param_valid(init_candidate):
+                return init_candidate
+
+        return self.DEFAULT_INITIAL_PARAMS.copy()
+
+    def _is_param_valid(self, params):
+        """检查初始参数是否产生合理的TAC曲线形状"""
+        try:
+            p = np.array([params[name] for name in self.PARAM_NAMES], dtype=np.float64)
+            y_pred = self.simulate_2tcm_np(p)
+            if np.any(np.isnan(y_pred)) or np.any(np.isinf(y_pred)):
+                return False
+            if np.max(y_pred) <= 0 or np.min(y_pred) < 0:
+                return False
+            if np.max(y_pred) > 1e6:
+                return False
+            return True
+        except Exception:
+            return False
+
+    @staticmethod
+    def _select_best_result(results):
+        """
+        选择最优拟合结果
+        优先使用AICc（兼顾拟合优度和模型复杂度），
+        AICc相差不大时（<2）选择R²更高的
+        """
+        if len(results) == 1:
+            return results[0]
+
+        sorted_by_aicc = sorted(results, key=lambda r: r.aicc)
+        best_aicc = sorted_by_aicc[0]
+        second_best = sorted_by_aicc[1] if len(sorted_by_aicc) > 1 else None
+
+        if second_best is None:
+            return best_aicc
+
+        delta_aicc = second_best.aicc - best_aicc.aicc
+        if delta_aicc < 2.0:
+            if second_best.r_squared > best_aicc.r_squared:
+                return second_best
+
+        return best_aicc
 
 
 class SimplifiedReferenceTissueModel:
@@ -574,38 +654,108 @@ class SimplifiedReferenceTissueModel:
             traceback.print_exc()
             raise
 
-    def fit_with_multistart(self, n_starts: int = 8, seed: int = 42,
+    def fit_with_multistart(self, n_starts: int = 5, seed: int = 42,
                             **fit_kwargs) -> KineticFittingResult:
+        """
+        多起点随机初始化拟合，避免局部最优
+
+        Args:
+            n_starts: 起点数量，默认5组
+            seed: 随机种子
+            **fit_kwargs: 传递给fit的参数
+
+        Returns:
+            最优拟合结果（基于AICc选择）
+        """
         rng = np.random.RandomState(seed)
-        best_result = None
-        best_r2 = -float('inf')
+        all_results = []
 
         for start_idx in range(n_starts):
             if start_idx == 0:
                 init = self.DEFAULT_INITIAL_PARAMS.copy()
             else:
-                init = {}
-                for name in self.PARAM_NAMES:
-                    lo, hi = self.DEFAULT_PARAM_BOUNDS[name]
-                    log_lo = np.log10(lo) if lo > 0 else -5
-                    log_hi = np.log10(hi) if hi > 0 else 0
-                    mid = (log_lo + log_hi) / 2.0
-                    spread = 0.35 * (log_hi - log_lo)
-                    log_val = mid + rng.uniform(-spread, spread)
-                    init[name] = float(10.0 ** log_val)
-                    init[name] = np.clip(init[name], lo, hi)
+                init = self._generate_random_initial_params(rng)
 
             try:
                 result = self.fit(initial_params=init, **fit_kwargs)
-                if result.r_squared > best_r2:
-                    best_r2 = result.r_squared
-                    best_result = result
+                all_results.append(result)
             except Exception as e:
                 logger.warning(f"SRTM多起点{start_idx + 1}失败: {e}")
 
-        if best_result is None:
+        if not all_results:
             raise RuntimeError("SRTM所有拟合起点均失败")
+
+        best_result = self._select_best_result(all_results)
+        best_result.n_iterations = sum(r.n_iterations for r in all_results)
+        logger.info(f"SRTM多起点拟合完成: {len(all_results)}/{n_starts}成功, "
+                    f"最优R²={best_result.r_squared:.4f}, AICc={best_result.aicc:.2f}")
         return best_result
+
+    def _generate_random_initial_params(self, rng):
+        """生成随机初始参数，对数空间采样"""
+        init = {}
+        for name in self.PARAM_NAMES:
+            lo, hi = self.DEFAULT_PARAM_BOUNDS[name]
+            log_lo = np.log10(lo) if lo > 0 else -5.0
+            log_hi = np.log10(hi) if hi > 0 else 0.0
+
+            mid = (log_lo + log_hi) / 2.0
+            spread = 0.5 * (log_hi - log_lo)
+            log_val = mid + rng.uniform(-spread, spread)
+            init[name] = float(10.0 ** log_val)
+            init[name] = float(np.clip(init[name], lo, hi))
+
+        if self._is_param_valid(init):
+            return init
+
+        for _ in range(10):
+            init_candidate = {}
+            for name in self.PARAM_NAMES:
+                lo, hi = self.DEFAULT_PARAM_BOUNDS[name]
+                log_lo = np.log10(lo) if lo > 0 else -5.0
+                log_hi = np.log10(hi) if hi > 0 else 0.0
+                log_val = rng.uniform(log_lo, log_hi)
+                init_candidate[name] = float(10.0 ** log_val)
+                init_candidate[name] = float(np.clip(init_candidate[name], lo, hi))
+            if self._is_param_valid(init_candidate):
+                return init_candidate
+
+        return self.DEFAULT_INITIAL_PARAMS.copy()
+
+    def _is_param_valid(self, params):
+        """检查初始参数是否产生合理的TAC曲线"""
+        try:
+            p = np.array([params[name] for name in self.PARAM_NAMES], dtype=np.float64)
+            y_pred = self.simulate_srtm_np(p)
+            if np.any(np.isnan(y_pred)) or np.any(np.isinf(y_pred)):
+                return False
+            if np.max(y_pred) <= 0 or np.min(y_pred) < 0:
+                return False
+            if np.max(y_pred) > 1e6:
+                return False
+            return True
+        except Exception:
+            return False
+
+    @staticmethod
+    def _select_best_result(results):
+        """选择最优拟合结果（基于AICc）"""
+        if len(results) == 1:
+            return results[0]
+
+        sorted_by_aicc = sorted(results, key=lambda r: r.aicc)
+        best_aicc = sorted_by_aicc[0]
+        second_best = sorted_by_aicc[1] if len(sorted_by_aicc) > 1 else None
+
+        if second_best is None:
+            return best_aicc
+
+        delta_aicc = second_best.aicc - best_aicc.aicc
+        if delta_aicc < 2.0:
+            if second_best.r_squared > best_aicc.r_squared:
+                return second_best
+
+        return best_aicc
 
 
 class ModelComparison:
@@ -729,7 +879,7 @@ class MultiRegionAnalyzer:
                     frame_durations=self.frame_durations,
                 )
                 if use_multistart:
-                    result = model.fit_with_multistart(n_starts=6)
+                    result = model.fit_with_multistart(n_starts=5)
                 else:
                     result = model.fit()
                 result.region_name = region_name
@@ -746,7 +896,7 @@ class MultiRegionAnalyzer:
                     frame_durations=self.frame_durations,
                 )
                 if use_multistart:
-                    result = model.fit_with_multistart(n_starts=6)
+                    result = model.fit_with_multistart(n_starts=5)
                 else:
                     result = model.levenberg_marquardt_fit()
                 result.region_name = region_name

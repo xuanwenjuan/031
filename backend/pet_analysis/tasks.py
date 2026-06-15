@@ -1,4 +1,5 @@
 import os
+import time
 import logging
 import tempfile
 import numpy as np
@@ -61,7 +62,7 @@ def task_process_pet_analysis(self, task_id: str) -> Dict[str, Any]:
         return {'status': 'error', 'message': str(e)}
 
     try:
-        result = _execute_pet_pipeline(task)
+        result = _execute_pet_pipeline(task, self)
         _update_batch_task_progress(task)
         return result
     except Exception as e:
@@ -143,22 +144,56 @@ def _generate_batch_comparison_data(batch: BatchTask):
         logger.warning(f"生成批量任务对比数据失败: {e}")
 
 
-def _execute_pet_pipeline(task: PETTask) -> Dict[str, Any]:
+def _execute_pet_pipeline(task: PETTask, celery_task=None) -> Dict[str, Any]:
     task_id_str = str(task.id)
     logger.info(f"[{task_id_str}] 步骤1: 加载并处理NIfTI数据")
+
+    last_db_update = {'time': 0, 'progress': -1.0}
+
+    def update_progress(current: float, message: str = ''):
+        if celery_task:
+            try:
+                celery_task.update_state(
+                    state='PROGRESS',
+                    meta={
+                        'current': int(current * 100),
+                        'total': 100,
+                        'status': message or '处理中...',
+                        'step': 'processing',
+                    }
+                )
+            except Exception as e:
+                logger.debug(f"更新Celery进度失败: {e}")
+
+        now = time.time()
+        progress_pct = int(current * 100)
+        if now - last_db_update['time'] > 2.0 or progress_pct - last_db_update['progress'] >= 5 or current >= 1.0:
+            try:
+                PETTask.objects.filter(id=task.id).update(
+                    progress=current,
+                    progress_message=message,
+                )
+                last_db_update['time'] = now
+                last_db_update['progress'] = progress_pct
+            except Exception as e:
+                logger.debug(f"更新任务进度到数据库失败: {e}")
 
     nifti_path = task.nifti_file.path
     if not os.path.exists(nifti_path):
         raise FileNotFoundError(f"NIfTI文件不存在: {nifti_path}")
 
     multi_region = task.multi_region or task.batch_task_id is not None
-    tac_data: TACData = process_pet_file(nifti_path, multi_region=multi_region)
+    update_progress(0.05, '加载NIfTI文件...')
+
+    tac_data: TACData = process_pet_file(nifti_path, multi_region=multi_region,
+                                           progress_callback=update_progress)
     logger.info(f"[{task_id_str}] 完成TAC提取: 帧数={len(tac_data.time_points)}, "
                 f"纹状体体素={tac_data.voxel_count_striatum}, "
                 f"参考体素={tac_data.voxel_count_reference}")
 
     model_type = task.model_type
     logger.info(f"[{task_id_str}] 步骤2: 动力学模型拟合 (模式: {model_type})")
+    update_progress(0.3, f'动力学模型拟合 ({model_type})...')
 
     fitting_result_2tcm = None
     fitting_result_srtm = None
@@ -168,13 +203,14 @@ def _execute_pet_pipeline(task: PETTask) -> Dict[str, Any]:
 
     if model_type in ['2TCM', 'BOTH', 'AUTO']:
         try:
+            update_progress(0.32, '拟合2TCM模型...')
             fitting_result_2tcm = fit_2tcm_model(
                 time_points=tac_data.time_points,
                 striatum_tac=tac_data.striatum_tac,
                 reference_tac=tac_data.reference_tac,
                 frame_durations=tac_data.frame_durations,
                 use_multistart=True,
-                n_starts=8,
+                n_starts=5,
             )
             logger.info(f"[{task_id_str}] 2TCM拟合完成: K1={fitting_result_2tcm.k1:.4f}, "
                         f"BPND={fitting_result_2tcm.bpnd:.3f}, R²={fitting_result_2tcm.r_squared:.4f}")
@@ -183,13 +219,14 @@ def _execute_pet_pipeline(task: PETTask) -> Dict[str, Any]:
 
     if model_type in ['SRTM', 'BOTH', 'AUTO']:
         try:
+            update_progress(0.4, '拟合SRTM模型...')
             fitting_result_srtm = fit_srtm_model(
                 time_points=tac_data.time_points,
                 target_tac=tac_data.striatum_tac,
                 reference_tac=tac_data.reference_tac,
                 frame_durations=tac_data.frame_durations,
                 use_multistart=True,
-                n_starts=8,
+                n_starts=5,
             )
             logger.info(f"[{task_id_str}] SRTM拟合完成: R1={fitting_result_srtm.r1:.4f}, "
                         f"BPND={fitting_result_srtm.bpnd:.3f}, R²={fitting_result_srtm.r_squared:.4f}")
@@ -238,6 +275,8 @@ def _execute_pet_pipeline(task: PETTask) -> Dict[str, Any]:
         gender=patient_gender,
     )
 
+    update_progress(0.5, '计算Z-score和临床解读...')
+
     patient_params = {
         'bpnd': primary_result.bpnd,
         'k1': primary_result.k1,
@@ -255,6 +294,7 @@ def _execute_pet_pipeline(task: PETTask) -> Dict[str, Any]:
     multi_region_data = {}
     heatmap_data = {}
     if multi_region and tac_data.region_tacs:
+        update_progress(0.55, '多脑区并行分析...')
         logger.info(f"[{task_id_str}] 步骤3b: 多脑区并行分析")
         try:
             analyzer = MultiRegionAnalyzer(
@@ -276,6 +316,8 @@ def _execute_pet_pipeline(task: PETTask) -> Dict[str, Any]:
                 model_types_to_run = ['SRTM']
 
             analyzer.analyze_all_regions(model_types=model_types_to_run, use_multistart=True)
+
+            update_progress(0.7, '生成多脑区分析结果...')
 
             srtm_table = analyzer.get_bpnd_table('SRTM') if 'SRTM' in model_types_to_run else None
             tcm_table = analyzer.get_bpnd_table('2TCM') if '2TCM' in model_types_to_run else None
@@ -310,6 +352,7 @@ def _execute_pet_pipeline(task: PETTask) -> Dict[str, Any]:
             import traceback
             traceback.print_exc()
 
+    update_progress(0.75, '生成PDF报告...')
     logger.info(f"[{task_id_str}] 步骤4: 生成PDF报告")
     report_dir = os.path.join(settings.MEDIA_ROOT, 'reports',
                               datetime.now().strftime('%Y/%m/%d'))

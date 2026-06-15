@@ -2,10 +2,18 @@ import os
 import logging
 import numpy as np
 import nibabel as nib
-from typing import Tuple, Optional, Dict, Any
+from typing import Tuple, Optional, Dict, Any, Callable
 from dataclasses import dataclass
 
 logger = logging.getLogger(__name__)
+
+LARGE_IMAGE_THRESHOLD = 128 * 128 * 64 * 20
+PROGRESS_STAGES = {
+    'loading': 0.1,
+    'mask_creation': 0.2,
+    'tac_extraction': 0.6,
+    'post_processing': 0.1,
+}
 
 
 @dataclass
@@ -57,46 +65,119 @@ class PETProcessor:
         'cerebellum': {'label': '小脑 (参考)', 'type': 'cerebellum'},
     }
 
-    def __init__(self):
+    def __init__(self, progress_callback: Optional[Callable[[float, str], None]] = None):
         self._nifti_img = None
         self._data_4d = None
+        self._dataobj = None
         self._affine = None
         self._header = None
+        self._is_large_image = False
+        self._shape_3d = None
+        self._num_frames = None
+        self._progress_callback = progress_callback
+        self._progress = 0.0
 
-    def load_nifti(self, file_path: str) -> None:
+    def _report_progress(self, progress: float, message: str = ''):
+        """报告进度，progress范围0-1"""
+        self._progress = max(0.0, min(1.0, progress))
+        if self._progress_callback:
+            try:
+                self._progress_callback(self._progress, message)
+            except Exception as e:
+                logger.debug(f"进度回调失败: {e}")
+
+    def _is_large(self, shape_3d, num_frames) -> bool:
+        """判断是否为大图像，需要使用内存映射"""
+        total_voxels = shape_3d[0] * shape_3d[1] * shape_3d[2] * num_frames
+        return total_voxels > LARGE_IMAGE_THRESHOLD
+
+    def load_nifti(self, file_path: str, use_memmap: Optional[bool] = None) -> None:
         if not os.path.exists(file_path):
             raise FileNotFoundError(f"NIfTI文件不存在: {file_path}")
         logger.info(f"加载NIfTI文件: {file_path}")
-        self._nifti_img = nib.load(file_path)
-        self._data_4d = self._nifti_img.get_fdata()
+
+        self._report_progress(0.0, '开始加载NIfTI文件')
+        self._nifti_img = nib.load(file_path, mmap=use_memmap if use_memmap is not None else True)
         self._affine = self._nifti_img.affine
         self._header = self._nifti_img.header
-        logger.info(f"数据维度: {self._data_4d.shape}, dtype: {self._data_4d.dtype}")
+
+        ndim = self._nifti_img.ndim
+        if ndim == 3:
+            self._shape_3d = self._nifti_img.shape
+            self._num_frames = 1
+        elif ndim == 4:
+            self._shape_3d = self._nifti_img.shape[:3]
+            self._num_frames = self._nifti_img.shape[3]
+        else:
+            raise ValueError(f"不支持的数据维度: {ndim}D")
+
+        self._is_large_image = self._is_large(self._shape_3d, self._num_frames)
+
+        total_voxels = np.prod(self._shape_3d) * self._num_frames
+        est_mem_mb = total_voxels * 8 / (1024 * 1024)
+
+        if self._is_large_image:
+            logger.info(f"大图像检测: 形状={self._shape_3d}, 帧数={self._num_frames}, "
+                        f"估计内存={est_mem_mb:.1f}MB，使用内存映射模式")
+            self._dataobj = self._nifti_img.dataobj
+        else:
+            logger.info(f"数据维度: {self._shape_3d}, 帧数={self._num_frames}, dtype={self._header.get_data_dtype()}, "
+                        f"估计内存={est_mem_mb:.1f}MB")
+            self._data_4d = np.asarray(self._nifti_img.get_fdata(), dtype=np.float64)
+
+        self._report_progress(PROGRESS_STAGES['loading'], 'NIfTI文件加载完成')
 
     def load_nifti_from_bytes(self, data_bytes: bytes) -> None:
         from io import BytesIO
         file_map = nib.FileHolder(fileobj=BytesIO(data_bytes))
         self._nifti_img = nib.Nifti1Image.from_file_map({'image': file_map})
-        self._data_4d = self._nifti_img.get_fdata()
+
+        ndim = self._nifti_img.ndim
+        if ndim == 3:
+            self._shape_3d = self._nifti_img.shape
+            self._num_frames = 1
+        else:
+            self._shape_3d = self._nifti_img.shape[:3]
+            self._num_frames = self._nifti_img.shape[3]
+
         self._affine = self._nifti_img.affine
         self._header = self._nifti_img.header
-        logger.info(f"从字节加载数据维度: {self._data_4d.shape}")
+        self._data_4d = np.asarray(self._nifti_img.get_fdata(), dtype=np.float64)
+        self._is_large_image = False
+
+        logger.info(f"从字节加载数据维度: {self._shape_3d}, 帧数={self._num_frames}")
+        self._report_progress(PROGRESS_STAGES['loading'], 'NIfTI数据加载完成')
 
     def _validate_data(self) -> None:
-        if self._data_4d is None:
+        if self._data_4d is None and self._dataobj is None:
             raise ValueError("数据未加载，请先调用load_nifti()")
-        if self._data_4d.ndim < 3:
-            raise ValueError(f"数据维度错误: {self._data_4d.ndim}D，至少需要3D")
+        if self._shape_3d is None:
+            raise ValueError("数据形状未知")
 
     def _get_num_frames(self) -> int:
         self._validate_data()
-        if self._data_4d.ndim == 4:
-            return self._data_4d.shape[3]
-        return 1
+        return self._num_frames or 1
 
     def _get_3d_shape(self) -> Tuple[int, int, int]:
         self._validate_data()
-        return tuple(self._data_4d.shape[:3])
+        return self._shape_3d
+
+    def _get_frame_data(self, frame_idx: int) -> np.ndarray:
+        """
+        获取指定帧的数据
+        对于大图像，使用内存映射按需读取
+        对于小图像，直接从内存中取
+        """
+        if self._data_4d is not None:
+            if self._data_4d.ndim == 4:
+                return self._data_4d[..., frame_idx]
+            else:
+                return self._data_4d
+        else:
+            if self._num_frames == 1:
+                return np.asarray(self._dataobj[...], dtype=np.float64)
+            else:
+                return np.asarray(self._dataobj[..., frame_idx], dtype=np.float64)
 
     def _extract_frame_times(self, num_frames: int) -> Tuple[np.ndarray, np.ndarray]:
         frame_durations = None
@@ -293,6 +374,10 @@ class PETProcessor:
         return masks
 
     def _compute_mask_mean(self, mask: np.ndarray, region_label: Optional[int] = None) -> Tuple[np.ndarray, int]:
+        """
+        计算掩码区域的平均TAC曲线
+        对于大图像，使用分帧计算避免一次性加载全部数据到内存
+        """
         if region_label is not None:
             region_mask = (mask == region_label)
         else:
@@ -302,28 +387,83 @@ class PETProcessor:
         n_voxels = int(np.sum(region_mask))
 
         if n_voxels == 0:
-            logger.warning(f"区域无体素，返回全零曲线")
+            logger.warning("区域无体素，返回全零曲线")
             return np.zeros(num_frames, dtype=np.float64), 0
 
-        if self._data_4d.ndim == 4:
-            data_masked = self._data_4d[region_mask, :]
-            tac = np.mean(data_masked, axis=0).astype(np.float64)
+        if not self._is_large_image and self._data_4d is not None:
+            if self._data_4d.ndim == 4:
+                data_masked = self._data_4d[region_mask, :]
+                tac = np.mean(data_masked, axis=0).astype(np.float64)
+            else:
+                tac = np.array([float(np.mean(self._data_4d[region_mask]))], dtype=np.float64)
         else:
-            tac = np.array([float(np.mean(self._data_4d[region_mask]))], dtype=np.float64)
+            tac = np.zeros(num_frames, dtype=np.float64)
+            for f in range(num_frames):
+                frame_data = self._get_frame_data(f)
+                tac[f] = float(np.mean(frame_data[region_mask]))
+                if f % 10 == 0 and self._is_large_image:
+                    pass
 
         if np.any(np.isnan(tac)) or np.any(np.isinf(tac)):
             tac = np.nan_to_num(tac, nan=0.0, posinf=0.0, neginf=0.0)
 
         return tac, n_voxels
 
+    def _compute_multi_mask_means(self, masks: Dict[str, np.ndarray]) -> Dict[str, Tuple[np.ndarray, int]]:
+        """
+        批量计算多个掩码的平均TAC
+        对于大图像，分帧计算所有掩码，减少磁盘IO次数
+        """
+        num_frames = self._get_num_frames()
+        results = {}
+        voxel_counts = {}
+
+        for name, mask in masks.items():
+            n_voxels = int(np.sum(mask > 0))
+            voxel_counts[name] = n_voxels
+            results[name] = np.zeros(num_frames, dtype=np.float64)
+
+        if not self._is_large_image and self._data_4d is not None:
+            for name, mask in masks.items():
+                if voxel_counts[name] == 0:
+                    continue
+                if self._data_4d.ndim == 4:
+                    results[name] = np.mean(self._data_4d[mask > 0, :], axis=0).astype(np.float64)
+                else:
+                    results[name] = np.array([float(np.mean(self._data_4d[mask > 0]))], dtype=np.float64)
+        else:
+            total_frames = num_frames
+            for f in range(num_frames):
+                frame_data = self._get_frame_data(f)
+                for name, mask in masks.items():
+                    if voxel_counts[name] == 0:
+                        continue
+                    results[name][f] = float(np.mean(frame_data[mask > 0]))
+
+                if f % 5 == 0 and self._is_large_image:
+                    progress = PROGRESS_STAGES['loading'] + PROGRESS_STAGES['mask_creation'] + \
+                               (f / max(total_frames, 1)) * PROGRESS_STAGES['tac_extraction']
+                    self._report_progress(progress, f'提取TAC曲线 ({f + 1}/{total_frames}帧)')
+
+        for name in results:
+            tac = results[name]
+            if np.any(np.isnan(tac)) or np.any(np.isinf(tac)):
+                results[name] = np.nan_to_num(tac, nan=0.0, posinf=0.0, neginf=0.0)
+
+        return {name: (results[name], voxel_counts[name]) for name in masks}
+
     def extract_multi_region_tacs(self) -> Dict[str, np.ndarray]:
         self._validate_data()
         shape_3d = self._get_3d_shape()
+
+        mask_start = PROGRESS_STAGES['loading']
+        self._report_progress(mask_start, '生成脑区掩码')
         region_masks = self._create_region_masks(shape_3d)
-        region_tacs = {}
-        for region_name, mask in region_masks.items():
-            tac, n_voxels = self._compute_mask_mean(mask)
-            region_tacs[region_name] = tac
+        self._report_progress(mask_start + PROGRESS_STAGES['mask_creation'], '脑区掩码生成完成')
+
+        region_data = self._compute_multi_mask_means(region_masks)
+        region_tacs = {name: data[0] for name, data in region_data.items()}
+
         return region_tacs
 
     def extract_tacs(self, multi_region: bool = False) -> TACData:
@@ -331,12 +471,17 @@ class PETProcessor:
 
         num_frames = self._get_num_frames()
         shape_3d = self._get_3d_shape()
-        time_points, frame_durations = self._extract_frame_times(num_frames)
 
-        logger.info(f"提取TAC曲线: {num_frames}帧, 图像尺寸={shape_3d}")
+        logger.info(f"提取TAC曲线: {num_frames}帧, 图像尺寸={shape_3d}, "
+                    f"大图像模式={'是' if self._is_large_image else '否'}")
+
+        mask_start = PROGRESS_STAGES['loading']
+        self._report_progress(mask_start, '生成区域掩码')
 
         striatum_mask = self._create_striatum_mask(shape_3d)
         reference_mask = self._create_reference_mask(shape_3d)
+
+        self._report_progress(mask_start + PROGRESS_STAGES['mask_creation'], '掩码生成完成')
 
         left_striatum_tac, n_left = self._compute_mask_mean(striatum_mask, 1)
         right_striatum_tac, n_right = self._compute_mask_mean(striatum_mask, 2)
@@ -351,9 +496,11 @@ class PETProcessor:
             logger.warning("纹状体无体素，使用左右均值作为替代")
 
         if n_ref == 0:
-            logger.warning("参考区域无体素，使用小脑替代区域或全局均值")
+            logger.warning("参考区域无体素，使用全局均值作为替代")
             global_mask = np.ones(shape_3d, dtype=np.uint8)
             reference_tac, n_ref = self._compute_mask_mean(global_mask)
+
+        time_points, frame_durations = self._extract_frame_times(num_frames)
 
         if num_frames == 1:
             time_points = np.array([0.5], dtype=np.float64)
@@ -367,16 +514,16 @@ class PETProcessor:
         region_tacs = None
         region_voxel_counts = None
         if multi_region:
-            region_tacs = {}
-            region_voxel_counts = {}
-            region_masks = self._create_region_masks(shape_3d)
-            for rname, rmask in region_masks.items():
-                rtac, rn = self._compute_mask_mean(rmask)
-                region_tacs[rname] = rtac
-                region_voxel_counts[rname] = rn
+            region_data = self._compute_multi_mask_means(self._create_region_masks(shape_3d))
+            region_tacs = {name: data[0] for name, data in region_data.items()}
+            region_voxel_counts = {name: data[1] for name, data in region_data.items()}
             if 'cerebellum' in region_tacs:
                 reference_tac = region_tacs['cerebellum']
                 n_ref = region_voxel_counts['cerebellum']
+
+        total_progress = PROGRESS_STAGES['loading'] + PROGRESS_STAGES['mask_creation'] + \
+                         PROGRESS_STAGES['tac_extraction'] + PROGRESS_STAGES['post_processing']
+        self._report_progress(total_progress, 'TAC提取完成')
 
         return TACData(
             time_points=time_points,
@@ -501,7 +648,8 @@ class PETProcessor:
         return save_path, tac_data
 
 
-def process_pet_file(file_path: str, multi_region: bool = False) -> TACData:
-    processor = PETProcessor()
+def process_pet_file(file_path: str, multi_region: bool = False,
+                     progress_callback: Optional[Callable[[float, str], None]] = None) -> TACData:
+    processor = PETProcessor(progress_callback=progress_callback)
     processor.load_nifti(file_path)
     return processor.extract_tacs(multi_region=multi_region)

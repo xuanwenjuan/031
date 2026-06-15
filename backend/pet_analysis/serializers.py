@@ -188,6 +188,7 @@ class PETTaskDetailSerializer(serializers.ModelSerializer):
     kinetic_result = KineticResultSerializer(read_only=True)
     nifti_file_url = serializers.SerializerMethodField()
     region_results = RegionResultSerializer(many=True, read_only=True)
+    progress_percent = serializers.SerializerMethodField()
 
     class Meta:
         model = PETTask
@@ -195,6 +196,7 @@ class PETTaskDetailSerializer(serializers.ModelSerializer):
             'id', 'patient', 'tracer_type', 'tracer_display',
             'model_type', 'model_type_display', 'multi_region',
             'status', 'status_display', 'error_message',
+            'progress', 'progress_percent', 'progress_message',
             'nifti_file_url',
             'created_at', 'started_at', 'completed_at',
             'kinetic_result', 'region_results',
@@ -209,6 +211,13 @@ class PETTaskDetailSerializer(serializers.ModelSerializer):
             return obj.nifti_file.url
         return ''
 
+    def get_progress_percent(self, obj: PETTask) -> int:
+        if obj.status == 'COMPLETED':
+            return 100
+        if obj.status == 'FAILED':
+            return 0
+        return int((obj.progress or 0) * 100)
+
 
 class PETTaskListSerializer(serializers.ModelSerializer):
     status_display = serializers.CharField(source='get_status_display', read_only=True)
@@ -220,6 +229,7 @@ class PETTaskListSerializer(serializers.ModelSerializer):
     bpnd = serializers.FloatField(source='kinetic_result.bpnd', read_only=True)
     r_squared = serializers.FloatField(source='kinetic_result.r_squared', read_only=True)
     recommended_model = serializers.CharField(source='kinetic_result.recommended_model', read_only=True)
+    progress_percent = serializers.SerializerMethodField()
 
     class Meta:
         model = PETTask
@@ -228,10 +238,18 @@ class PETTaskListSerializer(serializers.ModelSerializer):
             'tracer_type', 'tracer_display',
             'model_type', 'model_type_display',
             'status', 'status_display',
+            'progress', 'progress_percent', 'progress_message',
             'created_at', 'started_at', 'completed_at',
             'has_result', 'bpnd', 'r_squared', 'recommended_model',
         ]
         read_only_fields = fields
+
+    def get_progress_percent(self, obj: PETTask) -> int:
+        if obj.status == 'COMPLETED':
+            return 100
+        if obj.status == 'FAILED':
+            return 0
+        return int((obj.progress or 0) * 100)
 
 
 class ReferencePopulationSerializer(serializers.ModelSerializer):
