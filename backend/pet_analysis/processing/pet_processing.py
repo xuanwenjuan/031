@@ -78,8 +78,10 @@ class PETProcessor:
         self._progress = 0.0
 
     def _report_progress(self, progress: float, message: str = ''):
-        """报告进度，progress范围0-1"""
-        self._progress = max(0.0, min(1.0, progress))
+        """报告进度，progress范围0-1，保证单调递增（只增不减）"""
+        new_progress = max(0.0, min(1.0, progress))
+        if new_progress >= self._progress - 1e-12:
+            self._progress = new_progress
         if self._progress_callback:
             try:
                 self._progress_callback(self._progress, message)
@@ -390,7 +392,7 @@ class PETProcessor:
             logger.warning("区域无体素，返回全零曲线")
             return np.zeros(num_frames, dtype=np.float64), 0
 
-        if not self._is_large_image and self._data_4d is not None:
+        if self._data_4d is not None:
             if self._data_4d.ndim == 4:
                 data_masked = self._data_4d[region_mask, :]
                 tac = np.mean(data_masked, axis=0).astype(np.float64)
@@ -423,7 +425,7 @@ class PETProcessor:
             voxel_counts[name] = n_voxels
             results[name] = np.zeros(num_frames, dtype=np.float64)
 
-        if not self._is_large_image and self._data_4d is not None:
+        if self._data_4d is not None:
             for name, mask in masks.items():
                 if voxel_counts[name] == 0:
                     continue

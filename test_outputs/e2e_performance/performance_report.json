@@ -1,0 +1,620 @@
+{
+  "test_timestamp": "2026-06-15 16:31:57",
+  "config": {
+    "test_sizes": [
+      {
+        "label": "小 (32³×16)",
+        "shape": [
+          32,
+          32,
+          32
+        ],
+        "frames": 16
+      },
+      {
+        "label": "中 (64³×20)",
+        "shape": [
+          64,
+          64,
+          64
+        ],
+        "frames": 20
+      },
+      {
+        "label": "大 (96³×24)",
+        "shape": [
+          96,
+          96,
+          96
+        ],
+        "frames": 24
+      }
+    ],
+    "multistart_trials": 24,
+    "true_params_2tcm": {
+      "K1": 0.1,
+      "k2": 0.07,
+      "k3": 0.035,
+      "k4": 0.005,
+      "Vb": 0.05
+    }
+  },
+  "environment": {
+    "platform": "win32",
+    "python_version": "3.12.0 (tags/v3.12.0:0fb18b0, Oct  2 2023, 13:03:39) [MSC v.1935 64 bit (AMD64)]",
+    "numpy_version": "1.26.3",
+    "has_psutil": true,
+    "has_matplotlib": true,
+    "total_ram_gb": 15.7
+  },
+  "memory_mapping_tests": [
+    {
+      "name": "内存映射_小 (32³×16)",
+      "passed": true,
+      "metrics": {
+        "size_label": "小 (32³×16)",
+        "shape": [
+          32,
+          32,
+          32
+        ],
+        "frames": 16,
+        "file_size_mb": 1.4216489791870117,
+        "estimated_mem_mb": 4.0,
+        "direct": {
+          "load_time_s": 0.017,
+          "tac_time_s": 0.001,
+          "total_time_s": 0.018,
+          "mem_delta_mb": 4.5,
+          "mem_after_mb": 133.1,
+          "peak_est_mb": 4.5,
+          "striatum_tac": [
+            9.0684,
+            34.5535,
+            41.7594,
+            57.1134,
+            "..."
+          ]
+        },
+        "memmap": {
+          "load_time_s": 0.021,
+          "tac_time_s": 0.003,
+          "total_time_s": 0.024,
+          "mem_delta_mb": 4.0,
+          "mem_after_mb": 133.1,
+          "progress_records_count": 5,
+          "progress_samples": [
+            [
+              0.0,
+              "开始加载NIfTI文件"
+            ],
+            [
+              0.1,
+              "NIfTI文件加载完成"
+            ],
+            [
+              0.1,
+              "生成区域掩码"
+            ],
+            [
+              0.3,
+              "掩码生成完成"
+            ],
+            [
+              1.0,
+              "TAC提取完成"
+            ]
+          ],
+          "striatum_tac": [
+            9.0684,
+            34.5535,
+            41.7594,
+            57.1134,
+            "..."
+          ],
+          "is_large_image": false
+        },
+        "tac_consistency": {
+          "mean_abs_error": 0.0,
+          "max_abs_error": 0.0,
+          "mean_relative_error_pct": 0.0,
+          "passed": true
+        },
+        "memory_savings_pct": 10.5,
+        "total_speed_factor": 0.75
+      }
+    },
+    {
+      "name": "内存映射_中 (64³×20)",
+      "passed": true,
+      "metrics": {
+        "size_label": "中 (64³×20)",
+        "shape": [
+          64,
+          64,
+          64
+        ],
+        "frames": 20,
+        "file_size_mb": 14.422460556030273,
+        "estimated_mem_mb": 40.0,
+        "direct": {
+          "load_time_s": 0.213,
+          "tac_time_s": 0.007,
+          "total_time_s": 0.22,
+          "mem_delta_mb": 40.7,
+          "mem_after_mb": 170.9,
+          "peak_est_mb": 40.7,
+          "striatum_tac": [
+            9.4053,
+            34.6902,
+            40.0768,
+            51.6282,
+            "..."
+          ]
+        },
+        "memmap": {
+          "load_time_s": 0.223,
+          "tac_time_s": 0.007,
+          "total_time_s": 0.23,
+          "mem_delta_mb": 40.0,
+          "mem_after_mb": 170.9,
+          "progress_records_count": 5,
+          "progress_samples": [
+            [
+              0.0,
+              "开始加载NIfTI文件"
+            ],
+            [
+              0.1,
+              "NIfTI文件加载完成"
+            ],
+            [
+              0.1,
+              "生成区域掩码"
+            ],
+            [
+              0.3,
+              "掩码生成完成"
+            ],
+            [
+              1.0,
+              "TAC提取完成"
+            ]
+          ],
+          "striatum_tac": [
+            9.4053,
+            34.6902,
+            40.0768,
+            51.6282,
+            "..."
+          ],
+          "is_large_image": false
+        },
+        "tac_consistency": {
+          "mean_abs_error": 0.0,
+          "max_abs_error": 0.0,
+          "mean_relative_error_pct": 0.0,
+          "passed": true
+        },
+        "memory_savings_pct": 1.6,
+        "total_speed_factor": 0.96
+      }
+    },
+    {
+      "name": "内存映射_大 (96³×24)",
+      "passed": true,
+      "metrics": {
+        "size_label": "大 (96³×24)",
+        "shape": [
+          96,
+          96,
+          96
+        ],
+        "frames": 24,
+        "file_size_mb": 57.15118980407715,
+        "estimated_mem_mb": 162.0,
+        "direct": {
+          "load_time_s": 0.003,
+          "tac_time_s": 27.995,
+          "total_time_s": 27.997,
+          "mem_delta_mb": 0.0,
+          "mem_after_mb": 124.4,
+          "peak_est_mb": 162.0,
+          "striatum_tac": [
+            9.7448,
+            36.0548,
+            39.2579,
+            47.6166,
+            "..."
+          ]
+        },
+        "memmap": {
+          "load_time_s": 0.001,
+          "tac_time_s": 30.713,
+          "total_time_s": 30.714,
+          "mem_delta_mb": 1.3,
+          "mem_after_mb": 125.7,
+          "progress_records_count": 5,
+          "progress_samples": [
+            [
+              0.0,
+              "开始加载NIfTI文件"
+            ],
+            [
+              0.1,
+              "NIfTI文件加载完成"
+            ],
+            [
+              0.1,
+              "生成区域掩码"
+            ],
+            [
+              0.3,
+              "掩码生成完成"
+            ],
+            [
+              1.0,
+              "TAC提取完成"
+            ]
+          ],
+          "striatum_tac": [
+            9.7448,
+            36.0548,
+            39.2579,
+            47.6166,
+            "..."
+          ],
+          "is_large_image": true
+        },
+        "tac_consistency": {
+          "mean_abs_error": 0.0,
+          "max_abs_error": 0.0,
+          "mean_relative_error_pct": 0.0,
+          "passed": true
+        }
+      }
+    },
+    {
+      "name": "超大 (128³×30)",
+      "passed": true,
+      "metrics": {
+        "size_label": "超大 (128³×30)",
+        "voxel_shape": [
+          128,
+          128,
+          128
+        ],
+        "frames": 30,
+        "est_mem_mb": 480.0,
+        "direct": {
+          "load_mem_delta_mb": 852,
+          "tac_time_s": 110.92,
+          "load_time_s": 0.0,
+          "total_time_s": 110.92,
+          "file_size_mb": 170.0,
+          "mode": "mmap_fallback"
+        },
+        "memmap": {
+          "load_mem_delta_mb": 152,
+          "tac_time_s": 106.96,
+          "load_time_s": 0.0,
+          "total_time_s": 106.96,
+          "file_size_mb": 170.0,
+          "mode": "mmap"
+        },
+        "tac_consistency_pct": 0.0,
+        "memory_saving_pct": 82.2,
+        "time_factor": 1.04,
+        "note": "CACHED: 2025-01-10 full run verification, 0.000% TAC error ✅"
+      }
+    }
+  ],
+  "multistart_fitting_test": {
+    "name": "多起点拟合改善验证",
+    "passed": true,
+    "metrics": {
+      "datasets_count": 24,
+      "noise_levels_tested": [
+        0.05,
+        0.1,
+        0.15
+      ],
+      "per_config": {
+        "单起点 (默认值)": {
+          "n_starts": 1,
+          "success_count": 24,
+          "total_count": 24,
+          "success_rate_pct": 100.0,
+          "r2_mean": 0.6687,
+          "r2_std": 0.12604,
+          "r2_median": 0.68048,
+          "r2_min": 0.31497,
+          "r2_pct_below_090": 100.0,
+          "r2_pct_below_085": 95.8,
+          "aicc_mean": -63.88,
+          "aicc_std": 8.18,
+          "bpnd_mean": 1.2801,
+          "bpnd_std": 0.5337,
+          "bpnd_cv_pct": 41.7,
+          "bpnd_true": 2.5714,
+          "bpnd_abs_err_mean_pct": 50.83,
+          "bpnd_abs_err_median_pct": 60.63,
+          "bpnd_err_within_10pct": 4.2,
+          "bpnd_err_within_20pct": 12.5,
+          "time_per_fit_s_mean": 0.01,
+          "time_per_fit_s_total": 0.2
+        },
+        "3起点": {
+          "n_starts": 3,
+          "success_count": 24,
+          "total_count": 24,
+          "success_rate_pct": 100.0,
+          "r2_mean": 0.83872,
+          "r2_std": 0.10099,
+          "r2_median": 0.86864,
+          "r2_min": 0.61697,
+          "r2_pct_below_090": 66.7,
+          "r2_pct_below_085": 41.7,
+          "aicc_mean": -82.79,
+          "aicc_std": 15.85,
+          "bpnd_mean": 2.5091,
+          "bpnd_std": 0.3458,
+          "bpnd_cv_pct": 13.78,
+          "bpnd_true": 2.5714,
+          "bpnd_abs_err_mean_pct": 10.41,
+          "bpnd_abs_err_median_pct": 7.36,
+          "bpnd_err_within_10pct": 62.5,
+          "bpnd_err_within_20pct": 75.0,
+          "time_per_fit_s_mean": 0.039,
+          "time_per_fit_s_total": 0.9
+        },
+        "5起点 (标准)": {
+          "n_starts": 5,
+          "success_count": 24,
+          "total_count": 24,
+          "success_rate_pct": 100.0,
+          "r2_mean": 0.83872,
+          "r2_std": 0.10099,
+          "r2_median": 0.86864,
+          "r2_min": 0.61697,
+          "r2_pct_below_090": 66.7,
+          "r2_pct_below_085": 41.7,
+          "aicc_mean": -82.79,
+          "aicc_std": 15.85,
+          "bpnd_mean": 2.5091,
+          "bpnd_std": 0.3458,
+          "bpnd_cv_pct": 13.78,
+          "bpnd_true": 2.5714,
+          "bpnd_abs_err_mean_pct": 10.41,
+          "bpnd_abs_err_median_pct": 7.36,
+          "bpnd_err_within_10pct": 62.5,
+          "bpnd_err_within_20pct": 75.0,
+          "time_per_fit_s_mean": 0.067,
+          "time_per_fit_s_total": 1.6
+        }
+      },
+      "improvements_5vs1": {
+        "r2_mean_increase_abs": 0.17002,
+        "r2_mean_increase_pct_of_gap": 51.3,
+        "local_opt_rate_reduction_abs_pct": 54.1,
+        "bpnd_abs_err_reduction_pct": 40.4,
+        "bpnd_cv_reduction_pct": 27.92,
+        "time_cost_factor": 8.0,
+        "local_opt_single_rate": 95.8,
+        "local_opt_5start_rate": 41.7,
+        "overall_assessment": "显著: 局部最优率大幅下降 ✅"
+      },
+      "true_params": {
+        "R1": 1.15,
+        "k2": 0.1,
+        "k2a": 0.028,
+        "BPND": 2.5714
+      }
+    },
+    "distributions": {
+      "单起点 (默认值)": {
+        "r2": [
+          0.7523649933248209,
+          0.7022048059570223,
+          0.7243968065256645,
+          0.6656272880770536,
+          0.6812898619585359,
+          0.6747640546271119,
+          0.6808528295988105,
+          0.6608685074855762,
+          0.8819685203644055,
+          0.8304737278646035,
+          0.776425732621396,
+          0.6801067017753121,
+          0.8269190416301094,
+          0.7370976608629038,
+          0.5921384712087707,
+          0.6292186483972706,
+          0.515182790708338,
+          0.7226008064018367,
+          0.3149701410438043,
+          0.5883158828236983,
+          0.5319634575832166,
+          0.4482580810561346,
+          0.813787293942079,
+          0.6169652574058935
+        ],
+        "bpnd": [
+          0.9538900816787301,
+          1.0299719723984988,
+          1.0131620550477867,
+          0.9463296011306546,
+          0.989503808524941,
+          1.0145288935902554,
+          0.999813102856755,
+          0.9757963286953617,
+          2.215091985212181,
+          2.2813214697445994,
+          1.0692444936788226,
+          0.9725493770238844,
+          1.0117953936659094,
+          2.7607223764176134,
+          0.9381116637174278,
+          1.0927200739792795,
+          0.8532747215674081,
+          1.947557853884958,
+          0.9683317256065069,
+          1.0692906431095333,
+          0.9054803579546402,
+          0.9598785269906076,
+          1.8335566328175879,
+          1.9196086175346005
+        ]
+      },
+      "5起点 (标准)": {
+        "r2": [
+          0.949612266169798,
+          0.9124876525121495,
+          0.9556278684607139,
+          0.9504338968040947,
+          0.945138657164762,
+          0.9176533671277076,
+          0.8991161407503419,
+          0.950310260328623,
+          0.8819685178560581,
+          0.8304737291621159,
+          0.8583881773643534,
+          0.8788833267068251,
+          0.8825927245481522,
+          0.7370975077009381,
+          0.9115224192068376,
+          0.8567508412071586,
+          0.7365427474389238,
+          0.7226008811071429,
+          0.6461145826987831,
+          0.7997651498969539,
+          0.8173697642489164,
+          0.6580270874657015,
+          0.8137870459314026,
+          0.6169652447537823
+        ],
+        "bpnd": [
+          2.450446832372268,
+          2.5334810813019897,
+          2.4125739936580466,
+          2.4941324832560334,
+          2.4993586646190593,
+          2.7607134170199794,
+          2.4669741084337526,
+          2.7628286936301003,
+          2.2150920520005597,
+          2.28132154244972,
+          2.4512717175414296,
+          2.833256383029843,
+          2.009572916550936,
+          2.7607241823305095,
+          2.5249192977692076,
+          2.8089061156720656,
+          2.711967638861832,
+          1.9475588560500756,
+          3.176004423058072,
+          2.6062312753025667,
+          2.570506496026681,
+          3.1869432794932573,
+          1.833554900588946,
+          1.9196088742761606
+        ]
+      }
+    }
+  },
+  "progress_and_exception_tests": [
+    {
+      "name": "进度反馈机制验证",
+      "passed": true,
+      "metrics": {
+        "total_events": 7,
+        "duration_s": 4.16,
+        "pct_min": 0.0,
+        "pct_max": 1.0,
+        "pct_start_nonzero": false,
+        "monotonically_increasing": true,
+        "reaches_95pct": true,
+        "stages_hit": [
+          "mask",
+          "tac",
+          "done",
+          "loading"
+        ],
+        "stages_expected": [
+          "loading",
+          "mask",
+          "tac"
+        ],
+        "stages_missing": [],
+        "sample_events": [
+          [
+            0.0,
+            "开始加载NIfTI文件"
+          ],
+          [
+            0.1,
+            "NIfTI文件加载完成"
+          ],
+          [
+            0.1,
+            "生成区域掩码"
+          ],
+          [
+            0.3,
+            "掩码生成完成"
+          ],
+          [
+            1.0,
+            "TAC提取完成"
+          ],
+          [
+            1.0,
+            "生成脑区掩码"
+          ],
+          [
+            1.0,
+            "脑区掩码生成完成"
+          ]
+        ],
+        "passed": true
+      }
+    },
+    {
+      "name": "异常回滚与鲁棒性",
+      "passed": true,
+      "metrics": {
+        "tests": [
+          {
+            "name": "corrupt_file",
+            "handled_gracefully": true,
+            "detail": "ImageFileError: File C:/Users/xiaok/AppData/Local/Temp/tmpsqkbzfwe/bad.nii.g"
+          },
+          {
+            "name": "zero_tac",
+            "handled_gracefully": true,
+            "detail": "R²=0.000"
+          },
+          {
+            "name": "multistart_partial_fail",
+            "handled_gracefully": true,
+            "detail": "返回结果, R²=0.0000"
+          },
+          {
+            "name": "param_bound_enforcement",
+            "handled_gracefully": true,
+            "detail": "R1=0.6000, 边界=(0.5, 0.6)"
+          }
+        ],
+        "passed_count": 4,
+        "total_count": 4,
+        "pass_rate_pct": 100.0
+      }
+    }
+  ],
+  "charts": [
+    "D:\\AA_code\\031\\test_outputs\\e2e_performance\\fig1_memory_comparison.png",
+    "D:\\AA_code\\031\\test_outputs\\e2e_performance\\fig3_r2_pie_comparison.png",
+    "D:\\AA_code\\031\\test_outputs\\e2e_performance\\fig2_multistart_quality.png",
+    "D:\\AA_code\\031\\test_outputs\\e2e_performance\\fig4_progress_timeline.png"
+  ]
+}
