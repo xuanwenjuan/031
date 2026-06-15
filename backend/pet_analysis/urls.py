@@ -6,6 +6,8 @@ from .views import (
     PETTaskViewSet,
     KineticResultViewSet,
     ReferencePopulationViewSet,
+    BatchTaskViewSet,
+    RegionResultViewSet,
     initialize_reference_data,
     generate_synthetic_preview,
     api_health,
@@ -16,6 +18,8 @@ router.register(r'patients', PatientInfoViewSet, basename='patient')
 router.register(r'tasks', PETTaskViewSet, basename='task')
 router.register(r'results', KineticResultViewSet, basename='result')
 router.register(r'reference-data', ReferencePopulationViewSet, basename='referencedata')
+router.register(r'batch-tasks', BatchTaskViewSet, basename='batchtask')
+router.register(r'region-results', RegionResultViewSet, basename='regionresult')
 
 urlpatterns = [
     path('', include(router.urls)),

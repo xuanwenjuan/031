@@ -49,6 +49,15 @@ export const petApi = {
   initReferenceData: () => api.post('/init-reference/'),
 
   generateSyntheticPreview: (data = {}) => api.post('/synthetic-preview/', data),
+
+  listBatchTasks: (params = {}) => api.get('/batch-tasks/', { params }),
+  getBatchTask: (batchId) => api.get(`/batch-tasks/${batchId}/`),
+  createBatchTask: (formData) => api.post('/batch-tasks/', formData, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+  }),
+  retryBatchTask: (batchId) => api.post(`/batch-tasks/${batchId}/retry/`),
+
+  listRegionResults: (params = {}) => api.get('/region-results/', { params }),
 }
 
 export default api

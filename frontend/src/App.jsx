@@ -7,18 +7,21 @@ import {
   DashboardOutlined,
   FileTextOutlined,
   TeamOutlined,
+  BarChartOutlined,
 } from '@ant-design/icons'
 import DashboardPage from './pages/DashboardPage.jsx'
 import UploadPage from './pages/UploadPage.jsx'
 import TaskListPage from './pages/TaskListPage.jsx'
 import TaskDetailPage from './pages/TaskDetailPage.jsx'
 import PatientListPage from './pages/PatientListPage.jsx'
+import BatchAnalysisPage from './pages/BatchAnalysisPage.jsx'
 
 const { Header, Content, Sider } = Layout
 
 const MENU_ITEMS = [
   { key: '/dashboard', icon: <DashboardOutlined />, label: '数据概览' },
   { key: '/upload', icon: <UploadOutlined />, label: '上传分析' },
+  { key: '/batch', icon: <BarChartOutlined />, label: '批量分析' },
   { key: '/tasks', icon: <UnorderedListOutlined />, label: '任务列表' },
   { key: '/patients', icon: <TeamOutlined />, label: '患者管理' },
 ]
@@ -66,7 +69,7 @@ function App() {
             帕金森病PET放射性示踪剂动力学辅助诊断系统
           </h2>
           <div style={{ color: 'rgba(0,0,0,0.45)', fontSize: 13 }}>
-            <FileTextOutlined /> 2TCM模型 · PyTorch加速拟合
+            <FileTextOutlined /> 2TCM + SRTM 双模型 · AICc 自动选择
           </div>
         </Header>
         <Content style={{ margin: '0', overflow: 'initial' }}>
@@ -80,6 +83,8 @@ function App() {
               <Route path="/" element={<Navigate to="/dashboard" replace />} />
               <Route path="/dashboard" element={<DashboardPage />} />
               <Route path="/upload" element={<UploadPage />} />
+              <Route path="/batch" element={<BatchAnalysisPage />} />
+              <Route path="/batch/:batchId" element={<BatchAnalysisPage />} />
               <Route path="/tasks" element={<TaskListPage />} />
               <Route path="/tasks/:taskId" element={<TaskDetailPage />} />
               <Route path="/patients" element={<PatientListPage />} />

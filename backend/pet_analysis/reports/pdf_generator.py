@@ -146,6 +146,137 @@ def generate_fitting_curve_plot(time_points: np.ndarray,
     return img_bytes
 
 
+def generate_model_comparison_plot(comparison_data: Dict[str, Any],
+                                   save_path: Optional[str] = None,
+                                   figsize: Tuple[int, int] = (10, 6),
+                                   dpi: int = 150) -> Optional[bytes]:
+    if not comparison_data or 'values' not in comparison_data:
+        return None
+
+    values = comparison_data.get('values', {})
+    akaike_weights = comparison_data.get('akaike_weights', {})
+    delta = comparison_data.get('delta', {})
+    recommended = comparison_data.get('recommended', '')
+
+    model_names = list(values.keys())
+    if not model_names:
+        return None
+
+    fig, axes = plt.subplots(1, 3, figsize=figsize, dpi=dpi, facecolor='white')
+
+    metrics = ['AICc', 'R²', 'Akaike权重']
+    for idx, (ax, metric) in enumerate(zip(axes, metrics)):
+        bar_data = []
+        for name in model_names:
+            v = values.get(name, {})
+            if metric == 'AICc':
+                bar_data.append(v.get('aicc', 0))
+            elif metric == 'R²':
+                bar_data.append(v.get('r_squared', 0))
+            elif metric == 'Akaike权重':
+                bar_data.append(akaike_weights.get(name, 0) * 100)
+
+        colors = ['#2b6cb0' if name != recommended else '#e53e3e' for name in model_names]
+        x = np.arange(len(model_names))
+        bars = ax.bar(x, bar_data, color=colors, edgecolor='white', linewidth=1.5, width=0.6)
+
+        for bar, val in zip(bars, bar_data):
+            height = bar.get_height()
+            ax.text(bar.get_x() + bar.get_width() / 2., height + (max(bar_data) * 0.01 if max(bar_data) > 0 else 0.01),
+                    f'{val:.2f}' if metric != 'Akaike权重' else f'{val:.1f}%',
+                    ha='center', va='bottom', fontsize=10, fontweight='bold')
+
+        ax.set_xticks(x)
+        ax.set_xticklabels(model_names, fontsize=10, fontweight='bold')
+        ax.set_title(metric, fontsize=12, fontweight='bold', pad=10)
+        ax.grid(axis='y', alpha=0.3, linestyle='--')
+        ax.spines['top'].set_visible(False)
+        ax.spines['right'].set_visible(False)
+
+    fig.suptitle('模型对比分析 (基于AICc)', fontsize=14, fontweight='bold', y=1.02)
+    plt.tight_layout()
+
+    buf = io.BytesIO()
+    fig.savefig(buf, format='png', dpi=dpi, bbox_inches='tight', facecolor='white')
+    plt.close(fig)
+    buf.seek(0)
+    img_bytes = buf.read()
+
+    if save_path:
+        os.makedirs(os.path.dirname(save_path) if os.path.dirname(save_path) else '.', exist_ok=True)
+        with open(save_path, 'wb') as f:
+            f.write(img_bytes)
+
+    return img_bytes
+
+
+def generate_bpnd_heatmap(heatmap_data: Dict[str, Any],
+                          save_path: Optional[str] = None,
+                          figsize: Tuple[int, int] = (12, 6),
+                          dpi: int = 150) -> Optional[bytes]:
+    if not heatmap_data or 'values' not in heatmap_data:
+        return None
+
+    regions = heatmap_data.get('labels', [])
+    values = heatmap_data.get('values', [])
+    param_name = heatmap_data.get('parameter', 'bpnd')
+    model_type = heatmap_data.get('model_type', 'SRTM')
+
+    if not regions or not values:
+        return None
+
+    fig, ax = plt.subplots(figsize=figsize, dpi=dpi, facecolor='white')
+
+    sorted_data = sorted(zip(regions, values), key=lambda x: x[1], reverse=True)
+    regions_sorted = [d[0] for d in sorted_data]
+    values_sorted = [d[1] for d in sorted_data]
+
+    cmap = plt.cm.RdYlGn_r
+    vmin, vmax = min(values_sorted), max(values_sorted)
+    if vmax - vmin < 1e-6:
+        vmax = vmin + 0.1
+
+    norm = plt.Normalize(vmin=vmin, vmax=vmax)
+    bar_colors = [cmap(norm(v)) for v in values_sorted]
+
+    y_pos = np.arange(len(regions_sorted))
+    bars = ax.barh(y_pos, values_sorted, color=bar_colors, edgecolor='white', linewidth=1, height=0.7)
+
+    for bar, val in zip(bars, values_sorted):
+        ax.text(val + (vmax - vmin) * 0.01, bar.get_y() + bar.get_height() / 2,
+                f'{val:.3f}', va='center', ha='left', fontsize=10, fontweight='bold')
+
+    ax.set_yticks(y_pos)
+    ax.set_yticklabels(regions_sorted, fontsize=10)
+    ax.set_xlabel(f'{param_name.upper()} 值', fontsize=12, fontweight='bold')
+    ax.set_title(f'{model_type} 模型 - 各脑区 {param_name.upper()} 分布热图',
+                 fontsize=14, fontweight='bold', pad=15)
+    ax.invert_yaxis()
+    ax.grid(axis='x', alpha=0.3, linestyle='--')
+    ax.spines['top'].set_visible(False)
+    ax.spines['right'].set_visible(False)
+
+    sm = plt.cm.ScalarMappable(cmap=cmap, norm=norm)
+    sm.set_array([])
+    cbar = plt.colorbar(sm, ax=ax, shrink=0.8, pad=0.02)
+    cbar.set_label(param_name.upper(), fontsize=10)
+
+    plt.tight_layout()
+
+    buf = io.BytesIO()
+    fig.savefig(buf, format='png', dpi=dpi, bbox_inches='tight', facecolor='white')
+    plt.close(fig)
+    buf.seek(0)
+    img_bytes = buf.read()
+
+    if save_path:
+        os.makedirs(os.path.dirname(save_path) if os.path.dirname(save_path) else '.', exist_ok=True)
+        with open(save_path, 'wb') as f:
+            f.write(img_bytes)
+
+    return img_bytes
+
+
 def generate_zscore_bar_plot(z_scores: Dict[str, Optional[float]],
                              param_names_cn: Optional[Dict[str, str]] = None,
                              save_path: Optional[str] = None,
@@ -581,23 +712,175 @@ class PDFReportGenerator:
             img.hAlign = 'CENTER'
             self._elements.append(img)
 
-    def add_methodology_section(self):
-        self._elements.append(Paragraph('五、分析方法说明', self._styles['SectionHeader']))
+    def add_model_comparison_section(self, comparison_data: Dict[str, Any],
+                                      comparison_plot_bytes: Optional[bytes]):
+        if not comparison_data:
+            return
+
+        self._elements.append(Paragraph('五、模型对比分析', self._styles['SectionHeader']))
+        self._elements.append(Paragraph(
+            '使用修正赤池信息准则（AICc）比较不同动力学模型的拟合效果，AICc值越低表示模型越优。'
+            '同时计算Akaike权重（Akaike Weights），表示各模型为最优模型的相对概率。',
+            self._styles['BodyTextCN']
+        ))
+        self._elements.append(Spacer(1, 3 * mm))
+
+        recommended = comparison_data.get('recommended', '-')
+        values = comparison_data.get('values', {})
+        akaike_weights = comparison_data.get('akaike_weights', {})
+        delta = comparison_data.get('delta', {})
+
+        table_data = [
+            ['模型', '参数数', 'BPND', 'R²', 'AICc', 'ΔAICc', 'Akaike权重', '推荐']
+        ]
+        for model_name in sorted(values.keys()):
+            v = values.get(model_name, {})
+            d = delta.get(model_name, 0)
+            w = akaike_weights.get(model_name, 0)
+            is_rec = '✓ 推荐' if model_name == recommended else ''
+            table_data.append([
+                model_name,
+                str(v.get('n_params', '-')),
+                f"{v.get('bpnd', '-'):.4f}" if v.get('bpnd') is not None else '-',
+                f"{v.get('r_squared', '-'):.4f}" if v.get('r_squared') is not None else '-',
+                f"{v.get('aicc', '-'):.2f}" if v.get('aicc') is not None else '-',
+                f"{d:.2f}",
+                f"{w*100:.1f}%",
+                is_rec,
+            ])
+
+        col_widths = [20 * mm, 16 * mm, 22 * mm, 18 * mm, 22 * mm, 20 * mm, 24 * mm, 24 * mm]
+        comp_table = Table(table_data, colWidths=col_widths, hAlign='LEFT')
+        style_cmds = [
+            ('FONTNAME', (0, 0), (-1, -1), FONT_NAME if FONT_NAME != 'Helvetica' else 'Helvetica'),
+            ('FONTSIZE', (0, 0), (-1, -1), 9),
+            ('BACKGROUND', (0, 0), (-1, 0), HEADER_COLOR),
+            ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
+            ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
+            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+            ('FONTNAME', (0, 0), (-1, 0), FONT_NAME if FONT_NAME != 'Helvetica' else 'Helvetica-Bold'),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 5),
+            ('TOPPADDING', (0, 0), (-1, -1), 5),
+            ('GRID', (0, 0), (-1, -1), 0.5, BORDER_COLOR),
+        ]
+        for i in range(1, len(table_data)):
+            if i % 2 == 0:
+                style_cmds.append(('BACKGROUND', (0, i), (-1, i), BG_COLOR_STRIPE))
+            if table_data[i][0] == recommended:
+                style_cmds.append(('BACKGROUND', (0, i), (-1, i), HexColor('#fffaf0')))
+                style_cmds.append(('FONTNAME', (0, i), (-1, i), FONT_NAME if FONT_NAME != 'Helvetica' else 'Helvetica-Bold'))
+        comp_table.setStyle(TableStyle(style_cmds))
+        self._elements.append(comp_table)
+
+        if comparison_plot_bytes:
+            self._elements.append(Spacer(1, 4 * mm))
+            img = Image(io.BytesIO(comparison_plot_bytes), width=165 * mm, height=95 * mm)
+            img.hAlign = 'CENTER'
+            self._elements.append(img)
+
+        self._elements.append(Spacer(1, 3 * mm))
+        self._elements.append(Paragraph(
+            f'<b>结论：</b>基于AICc准则，推荐使用 <b>{recommended}</b> 模型。'
+            f' {comparison_data.get("reason", "")}',
+            self._styles['HighlightText']
+        ))
+
+    def add_multi_region_section(self, multi_region_data: Dict[str, Any],
+                                  heatmap_data: Dict[str, Any],
+                                  heatmap_plot_bytes: Optional[bytes]):
+        if not multi_region_data:
+            return
+
+        self._elements.append(Paragraph('六、多脑区参数分析', self._styles['SectionHeader']))
+        self._elements.append(Paragraph(
+            '对全脑多个感兴趣区（ROI）进行动力学参数分析，包括纹状体、丘脑、皮层等12个脑区。'
+            '各脑区BPND值反映了多巴胺受体的区域分布特征。',
+            self._styles['BodyTextCN']
+        ))
+        self._elements.append(Spacer(1, 3 * mm))
+
+        srtm_table = multi_region_data.get('srtm_table')
+        tcm_table = multi_region_data.get('tcm_table')
+        display_table = srtm_table or tcm_table
+
+        if display_table and display_table.get('data'):
+            self._elements.append(Paragraph(
+                f'<b>{display_table.get("model_type", "SRTM")} 模型 - 各脑区BPND参数表</b>',
+                self._styles['SubHeader']
+            ))
+
+            table_data = [['排名', '脑区', '位置', 'BPND', '标准误', 'R²', 'AICc']]
+            for idx, row in enumerate(display_table['data'], 1):
+                table_data.append([
+                    str(idx),
+                    row.get('label', row.get('region', '-')),
+                    row.get('location', '-'),
+                    f"{row.get('bpnd', '-'):.4f}" if row.get('bpnd') is not None else '-',
+                    f"{row.get('bpnd_stderr', '-'):.4f}" if row.get('bpnd_stderr') is not None else '-',
+                    f"{row.get('r_squared', '-'):.4f}" if row.get('r_squared') is not None else '-',
+                    f"{row.get('aicc', '-'):.2f}" if row.get('aicc') is not None else '-',
+                ])
+
+            col_widths = [12 * mm, 40 * mm, 22 * mm, 24 * mm, 24 * mm, 20 * mm, 23 * mm]
+            param_table = Table(table_data, colWidths=col_widths, hAlign='LEFT')
+            style_cmds = [
+                ('FONTNAME', (0, 0), (-1, -1), FONT_NAME if FONT_NAME != 'Helvetica' else 'Helvetica'),
+                ('FONTSIZE', (0, 0), (-1, -1), 9),
+                ('BACKGROUND', (0, 0), (-1, 0), HEADER_COLOR),
+                ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
+                ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
+                ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                ('ALIGN', (1, 1), (1, -1), 'LEFT'),
+                ('FONTNAME', (0, 0), (-1, 0), FONT_NAME if FONT_NAME != 'Helvetica' else 'Helvetica-Bold'),
+                ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
+                ('TOPPADDING', (0, 0), (-1, -1), 4),
+                ('GRID', (0, 0), (-1, -1), 0.5, BORDER_COLOR),
+            ]
+            for i in range(1, len(table_data)):
+                if i % 2 == 0:
+                    style_cmds.append(('BACKGROUND', (0, i), (-1, i), BG_COLOR_STRIPE))
+            param_table.setStyle(TableStyle(style_cmds))
+            self._elements.append(param_table)
+
+        if heatmap_plot_bytes:
+            self._elements.append(Spacer(1, 5 * mm))
+            img = Image(io.BytesIO(heatmap_plot_bytes), width=165 * mm, height=90 * mm)
+            img.hAlign = 'CENTER'
+            self._elements.append(img)
+
+    def add_methodology_section(self, model_type: str = '2TCM'):
+        self._elements.append(Paragraph('七、分析方法说明', self._styles['SectionHeader']))
 
         methods = [
             ('<b>1. 数据处理</b>: 读取4D NIfTI格式的动态PET扫描序列，自动识别纹状体区域（左右尾状核、壳核）'
-             '和小脑参考区域，分别计算时间-放射性曲线（TAC）。'),
-            ('<b>2. 动力学模型</b>: 采用标准两组织房室模型（2-Tissue Compartment Model, 2TCM），'
-             '模型包含血浆输入函数、非特异性结合室（C₁）和特异性结合室（C₂）。'
-             '模型方程：dC₁/dt = K₁Cₚ - (k₂+k₃)C₁ + k₄C₂; dC₂/dt = k₃C₁ - k₄C₂'),
-            ('<b>3. 参数拟合</b>: 使用Levenberg-Marquardt (LM) 非线性最小二乘算法，'
-             '结合PyTorch自动微分（autograd）计算雅可比矩阵以加速收敛。'
-             '采用多起点策略避免局部最优，使用加权最小二乘（权重为1/|y|）提高晚期时相拟合精度。'),
-            ('<b>4. 衍生指标</b>: 结合潜力 BPND = k₃/k₄，反映多巴胺受体的密度与亲和力，'
-             '是帕金森病诊断中最敏感的指标之一。R²值评估拟合优度。'),
-            ('<b>5. Z-score分析</b>: 将患者参数与年龄、性别匹配的参考人群比较，计算标准分数（Z-score）。'
-             'Z < -2.5提示显著异常。'),
+             '和小脑参考区域，分别计算时间-放射性曲线（TAC）。支持12个脑区的并行分析。'),
         ]
+
+        if model_type in ['2TCM', 'BOTH', 'AUTO']:
+            methods.append(
+                '<b>2. 2TCM模型</b>: 标准两组织房室模型（2-Tissue Compartment Model），'
+                '包含血浆输入函数、非特异性结合室（C₁）和特异性结合室（C₂），共5个参数。'
+                '方程：dC₁/dt = K₁Cₚ - (k₂+k₃)C₁ + k₄C₂; dC₂/dt = k₃C₁ - k₄C₂'
+            )
+
+        if model_type in ['SRTM', 'BOTH', 'AUTO']:
+            methods.append(
+                '<b>3. SRTM模型</b>: 简化参考组织模型（Simplified Reference Tissue Model），'
+                '无需动脉采血，以小脑等参考区域作为输入，共3个参数（R₁, k₂, k₂a）。'
+                '方程：Ct(t) = R₁·Cr(t) + (k₂ - R₁·k₂a)·∫Cr(τ)exp(-k₂a(t-τ))dτ。'
+                '临床更实用，对无动脉输入函数的数据更友好。'
+            )
+
+        methods.extend([
+            ('<b>4. 参数拟合</b>: 使用Levenberg-Marquardt (LM) 非线性最小二乘算法（scipy.optimize.least_squares），'
+             '采用多起点策略避免局部最优，使用加权最小二乘提高晚期时相拟合精度。'),
+            ('<b>5. 模型选择</b>: 基于修正赤池信息准则（AICc）进行模型比较，'
+             '同时计算Akaike权重，自动推荐最优模型。AICc平衡了拟合优度与模型复杂度。'),
+            ('<b>6. 衍生指标</b>: 结合潜力 BPND = k₃/k₄ (2TCM) 或 BPND = k₂/k₂a - 1 (SRTM)，'
+             '反映多巴胺受体的密度与亲和力，是帕金森病诊断中最敏感的指标之一。'),
+            ('<b>7. Z-score分析</b>: 将患者参数与年龄、性别匹配的参考人群比较，计算标准分数（Z-score）。'
+             'Z < -2.5提示显著异常。'),
+        ])
         for method_text in methods:
             self._elements.append(Paragraph(method_text, self._styles['BodyTextCN']))
 
@@ -618,7 +901,13 @@ class PDFReportGenerator:
               curve_plot_bytes: bytes,
               zscore_plot_bytes: Optional[bytes],
               reference_info: Dict[str, Any],
-              interpretation: str):
+              interpretation: str,
+              model_comparison: Optional[Dict[str, Any]] = None,
+              comparison_plot_bytes: Optional[bytes] = None,
+              multi_region_data: Optional[Dict[str, Any]] = None,
+              heatmap_data: Optional[Dict[str, Any]] = None,
+              heatmap_plot_bytes: Optional[bytes] = None,
+              model_type: str = '2TCM'):
         self.add_title_section(patient_info, task_info)
 
         params = {
@@ -646,7 +935,14 @@ class PDFReportGenerator:
         self.add_fitting_curve_section(curve_plot_bytes)
         self.add_parameters_table(params, param_stderr)
         self.add_zscore_section(z_scores, zscore_plot_bytes, reference_info)
-        self.add_methodology_section()
+
+        if model_comparison and model_comparison.get('values'):
+            self.add_model_comparison_section(model_comparison, comparison_plot_bytes)
+
+        if multi_region_data and multi_region_data.get('srtm_table') or multi_region_data.get('tcm_table'):
+            self.add_multi_region_section(multi_region_data, heatmap_data or {}, heatmap_plot_bytes)
+
+        self.add_methodology_section(model_type)
         self.add_disclaimer()
 
         doc = SimpleDocTemplate(
@@ -674,15 +970,26 @@ def generate_pdf_report(output_path: str,
                         reference_tac: np.ndarray,
                         reference_info: Dict[str, Any],
                         interpretation: str,
-                        plots_dir: Optional[str] = None) -> str:
+                        plots_dir: Optional[str] = None,
+                        model_comparison: Optional[Dict[str, Any]] = None,
+                        multi_region_data: Optional[Dict[str, Any]] = None,
+                        heatmap_data: Optional[Dict[str, Any]] = None,
+                        fitting_result_2tcm: Optional[Dict[str, Any]] = None,
+                        fitting_result_srtm: Optional[Dict[str, Any]] = None) -> str:
     task_id = task_info.get('task_id', 'unknown')
+    model_type = fitting_result.get('model_type', '2TCM')
+
     if plots_dir:
         os.makedirs(plots_dir, exist_ok=True)
         curve_path = os.path.join(plots_dir, f'task_{task_id}_fitting_curve.png')
         zscore_path = os.path.join(plots_dir, f'task_{task_id}_zscore_plot.png')
+        comp_path = os.path.join(plots_dir, f'task_{task_id}_model_comparison.png')
+        heatmap_path = os.path.join(plots_dir, f'task_{task_id}_bpnd_heatmap.png')
     else:
         curve_path = None
         zscore_path = None
+        comp_path = None
+        heatmap_path = None
 
     curve_plot_bytes = generate_fitting_curve_plot(
         time_points=time_points,
@@ -699,6 +1006,23 @@ def generate_pdf_report(output_path: str,
         save_path=zscore_path,
     )
 
+    comparison_plot_bytes = None
+    if model_comparison and model_comparison.get('values'):
+        comparison_plot_bytes = generate_model_comparison_plot(
+            model_comparison,
+            save_path=comp_path,
+        )
+
+    heatmap_plot_bytes = None
+    if heatmap_data:
+        for mt in ['SRTM', '2TCM']:
+            if mt in heatmap_data and heatmap_data[mt]:
+                heatmap_plot_bytes = generate_bpnd_heatmap(
+                    heatmap_data[mt],
+                    save_path=heatmap_path,
+                )
+                break
+
     generator = PDFReportGenerator(output_path)
     return generator.build(
         patient_info=patient_info,
@@ -709,4 +1033,10 @@ def generate_pdf_report(output_path: str,
         zscore_plot_bytes=zscore_plot_bytes,
         reference_info=reference_info,
         interpretation=interpretation,
+        model_comparison=model_comparison,
+        comparison_plot_bytes=comparison_plot_bytes,
+        multi_region_data=multi_region_data,
+        heatmap_data=heatmap_data,
+        heatmap_plot_bytes=heatmap_plot_bytes,
+        model_type=model_type,
     )

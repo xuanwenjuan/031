@@ -27,6 +27,13 @@ const TRACER_OPTIONS = [
   { value: 'OTHER', label: '其他示踪剂' },
 ]
 
+const MODEL_OPTIONS = [
+  { value: 'AUTO', label: '自动选择 (AICc推荐, 推荐)' },
+  { value: '2TCM', label: '两组织房室模型 (2TCM) - 需动脉输入' },
+  { value: 'SRTM', label: '简化参考组织模型 (SRTM) - 无需动脉采血' },
+  { value: 'BOTH', label: '双模型对比分析' },
+]
+
 export default function UploadPage() {
   const navigate = useNavigate()
   const [form] = Form.useForm()
@@ -83,6 +90,8 @@ export default function UploadPage() {
       }
 
       formData.append('tracer_type', values.tracer_type || 'FDOPA')
+      formData.append('model_type', values.model_type || 'AUTO')
+      formData.append('multi_region', values.multi_region ? 'true' : 'false')
       if (values.patient_id) formData.append('patient_id', values.patient_id)
       if (values.patient_name) formData.append('patient_name', values.patient_name)
       if (values.patient_age != null) formData.append('patient_age', values.patient_age)
@@ -183,9 +192,12 @@ export default function UploadPage() {
                 <div>
                   <p>系统将生成符合 2TCM 模型的合成 4D PET 数据，用于演示以下功能：</p>
                   <ul style={{ marginTop: 8 }}>
-                    <li>✅ 纹状体 TAC 曲线自动提取</li>
-                    <li>✅ 两组织房室模型 (2TCM) 参数拟合（K₁,k₂,k₃,k₄,BPND）</li>
-                    <li>✅ PyTorch 自动微分 + Levenberg-Marquardt 算法</li>
+                    <li>✅ 纹状体及多脑区 TAC 曲线自动提取</li>
+                    <li>✅ 两组织房室模型 (2TCM) 参数拟合</li>
+                    <li>✅ 简化参考组织模型 (SRTM) 参数拟合</li>
+                    <li>✅ AICc 模型比较与自动推荐</li>
+                    <li>✅ Levenberg-Marquardt 非线性最小二乘拟合</li>
+                    <li>✅ 多脑区 BPND 对比热图</li>
                     <li>✅ Z-score 分析与 PDF 报告生成</li>
                   </ul>
                 </div>
@@ -272,6 +284,33 @@ export default function UploadPage() {
                   </Select>
                 </Form.Item>
               </Col>
+              <Col xs={24} sm={12}>
+                <Form.Item
+                  label="动力学模型"
+                  name="model_type"
+                  initialValue="AUTO"
+                  rules={[{ required: true, message: '请选择模型' }]}
+                  tooltip="自动选择模式会基于AICc准则推荐最优模型"
+                >
+                  <Select>
+                    {MODEL_OPTIONS.map(opt => (
+                      <Option key={opt.value} value={opt.value}>{opt.label}</Option>
+                    ))}
+                  </Select>
+                </Form.Item>
+              </Col>
+              <Col xs={24}>
+                <Form.Item
+                  name="multi_region"
+                  initialValue={false}
+                  valuePropName="checked"
+                >
+                  <Checkbox>
+                    <strong>启用多脑区分析</strong>
+                    （12个脑区并行分析 + 对比热图 + 交互式表格）
+                  </Checkbox>
+                </Form.Item>
+              </Col>
             </Row>
 
             <Alert
@@ -303,6 +342,10 @@ export default function UploadPage() {
               <Card title="数据信息" size="small" style={{ marginBottom: 16 }}>
                 <p><strong>数据源：</strong>{useSynthetic ? '系统合成测试数据' : fileList[0]?.name}</p>
                 <p><strong>示踪剂：</strong>{form.getFieldValue('tracer_type') || 'FDOPA'}</p>
+                <p><strong>分析模型：</strong>{
+                  MODEL_OPTIONS.find(o => o.value === (form.getFieldValue('model_type') || 'AUTO'))?.label || '自动选择'
+                }</p>
+                <p><strong>多脑区分析：</strong>{form.getFieldValue('multi_region') ? '已启用' : '未启用'}</p>
               </Card>
             </Col>
             <Col xs={24} md={12}>
@@ -323,11 +366,13 @@ export default function UploadPage() {
             message="分析流程"
             description={
               <ol style={{ margin: '8px 0 0 20px' }}>
-                <li>读取 NIfTI 数据，自动识别纹状体与小脑参考区域</li>
-                <li>提取时间-放射性曲线 (TAC)</li>
-                <li>使用 2TCM 模型 + Levenberg-Marquardt + PyTorch 自动微分拟合参数</li>
+                <li>读取 NIfTI 数据，自动识别纹状体、小脑及其他脑区</li>
+                <li>提取各脑区时间-放射性曲线 (TAC)</li>
+                <li>使用 2TCM 和/或 SRTM 模型 + Levenberg-Marquardt 算法拟合参数</li>
+                <li>基于 AICc 准则自动推荐最优模型</li>
                 <li>计算 BPND、R² 及参考人群 Z-score</li>
-                <li>生成 PDF 诊断报告（含拟合曲线图、参数表）</li>
+                <li>生成多脑区对比热图与交互式参数表格</li>
+                <li>生成 PDF 诊断报告（含拟合曲线图、模型对比、参数表）</li>
               </ol>
             }
             style={{ margin: '24px 0' }}

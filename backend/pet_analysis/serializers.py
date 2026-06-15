@@ -3,7 +3,7 @@ import uuid
 from rest_framework import serializers
 from django.core.files.uploadedfile import UploadedFile
 
-from .models import PatientInfo, PETTask, KineticResult, ReferencePopulation
+from .models import PatientInfo, PETTask, KineticResult, ReferencePopulation, RegionResult, BatchTask
 
 
 class PatientInfoSerializer(serializers.ModelSerializer):
@@ -21,15 +21,36 @@ class PatientInfoSimpleSerializer(serializers.ModelSerializer):
         fields = ['id', 'patient_id', 'name', 'age', 'gender', 'gender_display']
 
 
+class RegionResultSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = RegionResult
+        fields = [
+            'id', 'region_name', 'region_label', 'model_type',
+            'k1', 'k2', 'k3', 'k4', 'bpnd', 'r_squared',
+            'r1', 'k2a', 'bpnd_stderr',
+            'aic', 'aicc', 'bic', 'bpnd_zscore',
+            'tac_json', 'fitted_tac_json',
+        ]
+        read_only_fields = fields
+
+
 class KineticResultSerializer(serializers.ModelSerializer):
+    region_results = RegionResultSerializer(many=True, read_only=True, source='task.region_results')
+    model_type_display = serializers.CharField(source='get_model_type_display', read_only=True)
+    recommended_model_display = serializers.CharField(source='get_recommended_model_display', read_only=True)
+
     class Meta:
         model = KineticResult
         fields = [
-            'id', 'k1', 'k2', 'k3', 'k4', 'bpnd', 'r_squared',
+            'id', 'model_type', 'model_type_display', 'recommended_model', 'recommended_model_display',
+            'k1', 'k2', 'k3', 'k4', 'bpnd', 'r_squared',
             'k1_stderr', 'k2_stderr', 'k3_stderr', 'k4_stderr',
             'bpnd_zscore', 'k1_zscore', 'k3_zscore',
+            'r1', 'k2a', 'r1_stderr', 'k2a_stderr',
+            'aic', 'aicc', 'bic',
             'fitting_data_json', 'model_params_json',
-            'pdf_report_url',
+            'model_comparison_json', 'multi_region_json', 'heatmap_data_json',
+            'pdf_report_url', 'region_results',
         ]
         read_only_fields = fields
 
@@ -45,12 +66,18 @@ class KineticResultSerializer(serializers.ModelSerializer):
 
 
 class PETTaskUploadSerializer(serializers.Serializer):
-    nifti_file = serializers.FileField(required=True)
+    nifti_file = serializers.FileField(required=False)
     tracer_type = serializers.ChoiceField(
         choices=PETTask.TRACER_CHOICES,
         default='FDOPA',
         required=False,
     )
+    model_type = serializers.ChoiceField(
+        choices=PETTask.MODEL_CHOICES,
+        default='AUTO',
+        required=False,
+    )
+    multi_region = serializers.BooleanField(required=False, default=False)
     patient_id = serializers.CharField(required=False, allow_blank=True, max_length=64)
     patient_name = serializers.CharField(required=False, allow_blank=True, max_length=128)
     patient_age = serializers.IntegerField(required=False, allow_null=True)
@@ -60,6 +87,7 @@ class PETTaskUploadSerializer(serializers.Serializer):
         default='U',
     )
     generate_synthetic = serializers.BooleanField(required=False, default=False)
+    batch_task_id = serializers.CharField(required=False, allow_blank=True, max_length=64)
 
     MAX_FILE_SIZE = 500 * 1024 * 1024
     ALLOWED_EXTENSIONS = {'.nii', '.nii.gz', '.hdr'}
@@ -68,7 +96,7 @@ class PETTaskUploadSerializer(serializers.Serializer):
         if self.initial_data.get('generate_synthetic'):
             return value
         if value is None:
-            raise serializers.ValidationError("请上传NIfTI文件")
+            return value
         if value.size > self.MAX_FILE_SIZE:
             raise serializers.ValidationError(
                 f"文件大小超过限制 ({self.MAX_FILE_SIZE // 1024 // 1024}MB)"
@@ -86,21 +114,90 @@ class PETTaskUploadSerializer(serializers.Serializer):
         return value
 
 
+class BatchUploadSerializer(serializers.Serializer):
+    nifti_files = serializers.ListField(
+        child=serializers.FileField(),
+        required=False,
+    )
+    tracer_type = serializers.ChoiceField(
+        choices=PETTask.TRACER_CHOICES,
+        default='FDOPA',
+        required=False,
+    )
+    model_type = serializers.ChoiceField(
+        choices=PETTask.MODEL_CHOICES,
+        default='AUTO',
+        required=False,
+    )
+    multi_region = serializers.BooleanField(required=False, default=True)
+    batch_name = serializers.CharField(required=False, allow_blank=True, max_length=256)
+    description = serializers.CharField(required=False, allow_blank=True)
+    generate_synthetic_count = serializers.IntegerField(required=False, min_value=1, max_value=20)
+
+    def validate_nifti_files(self, value):
+        if not value:
+            return value
+        for f in value:
+            if f.size > PETTaskUploadSerializer.MAX_FILE_SIZE:
+                raise serializers.ValidationError(
+                    f"文件 {f.name} 超过大小限制 ({PETTaskUploadSerializer.MAX_FILE_SIZE // 1024 // 1024}MB)"
+                )
+            name = f.name.lower()
+            if not any(name.endswith(ext) for ext in PETTaskUploadSerializer.ALLOWED_EXTENSIONS):
+                raise serializers.ValidationError(
+                    f"不支持的文件格式: {f.name}"
+                )
+        return value
+
+
+class BatchTaskSerializer(serializers.ModelSerializer):
+    status_display = serializers.CharField(source='get_status_display', read_only=True)
+    tracer_display = serializers.CharField(source='get_tracer_type_display', read_only=True)
+    model_type_display = serializers.CharField(source='get_model_type_display', read_only=True)
+    task_count = serializers.IntegerField(read_only=True)
+
+    class Meta:
+        model = BatchTask
+        fields = [
+            'id', 'name', 'description', 'status', 'status_display',
+            'tracer_type', 'tracer_display', 'model_type', 'model_type_display',
+            'multi_region', 'total_tasks', 'completed_tasks', 'failed_tasks',
+            'created_at', 'completed_at',
+            'heatmap_data', 'comparison_table',
+        ]
+        read_only_fields = fields
+
+
+class BatchTaskDetailSerializer(BatchTaskSerializer):
+    tasks = serializers.SerializerMethodField()
+
+    class Meta(BatchTaskSerializer.Meta):
+        fields = BatchTaskSerializer.Meta.fields + ['tasks']
+
+    def get_tasks(self, obj):
+        from .models import PETTask
+        tasks = PETTask.objects.filter(batch_task=obj).order_by('created_at')
+        return PETTaskListSerializer(tasks, many=True, context=self.context).data
+
+
 class PETTaskDetailSerializer(serializers.ModelSerializer):
     patient = PatientInfoSimpleSerializer(read_only=True)
     status_display = serializers.CharField(source='get_status_display', read_only=True)
     tracer_display = serializers.CharField(source='get_tracer_type_display', read_only=True)
+    model_type_display = serializers.CharField(source='get_model_type_display', read_only=True)
     kinetic_result = KineticResultSerializer(read_only=True)
     nifti_file_url = serializers.SerializerMethodField()
+    region_results = RegionResultSerializer(many=True, read_only=True)
 
     class Meta:
         model = PETTask
         fields = [
             'id', 'patient', 'tracer_type', 'tracer_display',
+            'model_type', 'model_type_display', 'multi_region',
             'status', 'status_display', 'error_message',
             'nifti_file_url',
             'created_at', 'started_at', 'completed_at',
-            'kinetic_result',
+            'kinetic_result', 'region_results',
         ]
         read_only_fields = fields
 
@@ -116,20 +213,23 @@ class PETTaskDetailSerializer(serializers.ModelSerializer):
 class PETTaskListSerializer(serializers.ModelSerializer):
     status_display = serializers.CharField(source='get_status_display', read_only=True)
     tracer_display = serializers.CharField(source='get_tracer_type_display', read_only=True)
+    model_type_display = serializers.CharField(source='get_model_type_display', read_only=True)
     patient_name = serializers.CharField(source='patient.name', read_only=True, default='-')
     patient_id_display = serializers.CharField(source='patient.patient_id', read_only=True, default='-')
     has_result = serializers.BooleanField(read_only=True)
     bpnd = serializers.FloatField(source='kinetic_result.bpnd', read_only=True)
     r_squared = serializers.FloatField(source='kinetic_result.r_squared', read_only=True)
+    recommended_model = serializers.CharField(source='kinetic_result.recommended_model', read_only=True)
 
     class Meta:
         model = PETTask
         fields = [
             'id', 'patient_name', 'patient_id_display',
             'tracer_type', 'tracer_display',
+            'model_type', 'model_type_display',
             'status', 'status_display',
             'created_at', 'started_at', 'completed_at',
-            'has_result', 'bpnd', 'r_squared',
+            'has_result', 'bpnd', 'r_squared', 'recommended_model',
         ]
         read_only_fields = fields
 
@@ -153,3 +253,12 @@ class ZScoreInterpretationSerializer(serializers.Serializer):
 class DiagnosticSummarySerializer(serializers.Serializer):
     task = PETTaskDetailSerializer(read_only=True)
     summary = serializers.DictField(read_only=True)
+
+
+class ModelComparisonSerializer(serializers.Serializer):
+    recommended = serializers.CharField()
+    criterion = serializers.CharField()
+    reason = serializers.CharField()
+    delta = serializers.DictField()
+    akaike_weights = serializers.DictField()
+    values = serializers.DictField()

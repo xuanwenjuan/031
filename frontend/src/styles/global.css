@@ -330,3 +330,72 @@ body {
   margin-bottom: 24px;
   border-bottom: 1px solid #f0f0f0;
 }
+
+.stat-card {
+  background: #fafafa;
+  border: 1px solid #f0f0f0;
+  border-radius: 8px;
+  padding: 16px;
+  text-align: center;
+}
+
+.stat-label {
+  font-size: 13px;
+  color: rgba(0, 0, 0, 0.55);
+  margin-bottom: 8px;
+}
+
+.stat-value {
+  font-size: 24px;
+  font-weight: 700;
+  color: #1677ff;
+  font-variant-numeric: tabular-nums;
+}
+
+.table-row-highlight {
+  background: #e6f4ff !important;
+}
+
+.table-row-highlight > td {
+  background: #e6f4ff !important;
+}
+
+.batch-card {
+  transition: all 0.3s;
+}
+
+.batch-card:hover {
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
+}
+
+.heatmap-cell {
+  transition: all 0.2s;
+}
+
+.heatmap-cell:hover {
+  transform: scale(1.05);
+  z-index: 1;
+}
+
+.model-badge {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 4px;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.model-badge-2tcm {
+  background: #e6f4ff;
+  color: #1677ff;
+}
+
+.model-badge-srtm {
+  background: #f6ffed;
+  color: #52c41a;
+}
+
+.model-badge-auto {
+  background: #fffbe6;
+  color: #faad14;
+}

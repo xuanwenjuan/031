@@ -19,7 +19,7 @@ from rest_framework.parsers import MultiPartParser, FormParser, JSONParser
 from rest_framework.filters import SearchFilter, OrderingFilter
 from django_filters.rest_framework import DjangoFilterBackend
 
-from .models import PatientInfo, PETTask, KineticResult, ReferencePopulation
+from .models import PatientInfo, PETTask, KineticResult, ReferencePopulation, RegionResult, BatchTask
 from .serializers import (
     PatientInfoSerializer,
     PETTaskUploadSerializer,
@@ -28,8 +28,12 @@ from .serializers import (
     KineticResultSerializer,
     ReferencePopulationSerializer,
     ZScoreInterpretationSerializer,
+    BatchUploadSerializer,
+    BatchTaskSerializer,
+    BatchTaskDetailSerializer,
+    RegionResultSerializer,
 )
-from .tasks import task_process_pet_analysis, task_initialize_reference_db
+from .tasks import task_process_pet_analysis, task_initialize_reference_db, task_process_batch
 from .processing.pet_processing import PETProcessor
 from .kinetic.reference_data import (
     get_reference_statistics,
@@ -101,8 +105,18 @@ class PETTaskViewSet(viewsets.ModelViewSet):
             task = PETTask.objects.create(
                 patient=patient,
                 tracer_type=validated_data.get('tracer_type', 'FDOPA'),
+                model_type=validated_data.get('model_type', 'AUTO'),
+                multi_region=validated_data.get('multi_region', False),
                 status='UPLOADED',
             )
+
+            batch_task_id = validated_data.get('batch_task_id')
+            if batch_task_id:
+                try:
+                    batch_task = BatchTask.objects.get(id=batch_task_id)
+                    task.batch_task = batch_task
+                except BatchTask.DoesNotExist:
+                    logger.warning(f"批量任务不存在: {batch_task_id}")
 
             nifti_file = validated_data.get('nifti_file')
             generate_synthetic = validated_data.get('generate_synthetic', False)
@@ -398,6 +412,184 @@ class ReferencePopulationViewSet(viewsets.ModelViewSet):
     filterset_fields = ['tracer_type', 'gender']
 
 
+class BatchTaskViewSet(viewsets.ModelViewSet):
+    queryset = BatchTask.objects.all()
+    permission_classes = [AllowAny]
+    parser_classes = [MultiPartParser, FormParser, JSONParser]
+    filter_backends = [DjangoFilterBackend, SearchFilter, OrderingFilter]
+    filterset_fields = ['status', 'tracer_type', 'model_type']
+    search_fields = ['name', 'description']
+    ordering_fields = ['created_at', 'completed_at', 'total_tasks']
+    ordering = ['-created_at']
+
+    def get_serializer_class(self):
+        if self.action == 'create':
+            return BatchUploadSerializer
+        if self.action == 'list':
+            return BatchTaskSerializer
+        return BatchTaskDetailSerializer
+
+    def get_serializer_context(self):
+        context = super().get_serializer_context()
+        context['request'] = self.request
+        return context
+
+    def create(self, request, *args, **kwargs):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        validated_data = serializer.validated_data
+
+        batch_name = validated_data.get('batch_name', f'批量任务_{timezone.now().strftime("%Y%m%d_%H%M%S")}')
+
+        with transaction.atomic():
+            batch_task = BatchTask.objects.create(
+                name=batch_name,
+                description=validated_data.get('description', ''),
+                tracer_type=validated_data.get('tracer_type', 'FDOPA'),
+                model_type=validated_data.get('model_type', 'AUTO'),
+                multi_region=validated_data.get('multi_region', True),
+                status='PENDING',
+            )
+
+            nifti_files = validated_data.get('nifti_files', [])
+            generate_count = validated_data.get('generate_synthetic_count')
+
+            task_ids = []
+
+            if generate_count and generate_count > 0:
+                for i in range(generate_count):
+                    try:
+                        save_dir = os.path.join(settings.MEDIA_ROOT, 'nifti',
+                                                timezone.now().strftime('%Y/%m/%d'))
+                        os.makedirs(save_dir, exist_ok=True)
+                        synthetic_path = os.path.join(
+                            save_dir,
+                            f'batch_{batch_task.id.hex[:8]}_{i}.nii.gz'
+                        )
+
+                        seed = abs(hash(f"{batch_task.id}_{i}")) % (2 ** 31)
+                        PETProcessor.generate_synthetic_pet(
+                            save_path=synthetic_path,
+                            seed=seed,
+                        )
+
+                        from django.core.files import File as DjangoFile
+                        relative_path = os.path.relpath(synthetic_path, settings.MEDIA_ROOT)
+
+                        task = PETTask.objects.create(
+                            tracer_type=batch_task.tracer_type,
+                            model_type=batch_task.model_type,
+                            multi_region=batch_task.multi_region,
+                            batch_task=batch_task,
+                            status='UPLOADED',
+                        )
+
+                        with open(synthetic_path, 'rb') as f:
+                            task.nifti_file.save(relative_path, DjangoFile(f), save=True)
+
+                        task_ids.append(str(task.id))
+                    except Exception as e:
+                        logger.error(f"生成合成数据失败 (索引{i}): {e}")
+
+            elif nifti_files:
+                for idx, nifti_file in enumerate(nifti_files):
+                    try:
+                        task = PETTask.objects.create(
+                            tracer_type=batch_task.tracer_type,
+                            model_type=batch_task.model_type,
+                            multi_region=batch_task.multi_region,
+                            batch_task=batch_task,
+                            status='UPLOADED',
+                            nifti_file=nifti_file,
+                        )
+                        task_ids.append(str(task.id))
+                    except Exception as e:
+                        logger.error(f"创建任务失败 (索引{idx}): {e}")
+
+            batch_task.total_tasks = len(task_ids)
+            batch_task.save()
+
+        headers = self.get_success_headers(serializer.data)
+
+        try:
+            celery_result = task_process_batch.delay(str(batch_task.id))
+            logger.info(f"已提交批量Celery任务: batch={batch_task.id}, celery_id={celery_result.id}")
+        except Exception as e:
+            logger.warning(f"批量任务Celery提交失败: {e}")
+            batch_task.status = 'PENDING'
+            batch_task.save()
+
+        detail_serializer = BatchTaskDetailSerializer(batch_task, context={'request': request})
+        return Response(
+            {
+                'message': '批量任务已创建',
+                'batch_id': str(batch_task.id),
+                'task_count': len(task_ids),
+                'task_ids': task_ids,
+                'batch': detail_serializer.data,
+            },
+            status=status.HTTP_201_CREATED,
+            headers=headers
+        )
+
+    @action(detail=True, methods=['post'], url_path='retry')
+    def retry_batch(self, request, pk=None):
+        batch = self.get_object()
+        if batch.status in ['PROCESSING', 'PENDING']:
+            return Response(
+                {'error': f'批量任务正在{batch.get_status_display()}，无法重试'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        failed_tasks = PETTask.objects.filter(batch_task=batch, status='FAILED')
+        if not failed_tasks.exists():
+            return Response(
+                {'error': '没有失败的任务需要重试'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        for task in failed_tasks:
+            task.status = 'PENDING'
+            task.error_message = ''
+            task.started_at = None
+            task.completed_at = None
+            try:
+                KineticResult.objects.filter(task=task).delete()
+                RegionResult.objects.filter(task=task).delete()
+            except Exception as e:
+                logger.warning(f"删除旧结果失败: {e}")
+            task.save()
+
+        batch.status = 'PENDING'
+        batch.failed_tasks = 0
+        batch.save()
+
+        try:
+            task_process_batch.delay(str(batch.id))
+        except Exception as e:
+            logger.error(f"重试批量任务失败: {e}")
+            return Response(
+                {'error': f'提交失败: {str(e)}'},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+
+        detail_serializer = BatchTaskDetailSerializer(batch, context={'request': request})
+        return Response({
+            'message': f'已重新提交 {failed_tasks.count()} 个失败任务',
+            'batch': detail_serializer.data,
+        })
+
+
+class RegionResultViewSet(viewsets.ReadOnlyModelViewSet):
+    queryset = RegionResult.objects.select_related('task').all()
+    serializer_class = RegionResultSerializer
+    permission_classes = [AllowAny]
+    filter_backends = [DjangoFilterBackend, OrderingFilter]
+    filterset_fields = ['task', 'region_name', 'model_type', 'bpnd_zscore']
+    ordering_fields = ['region_name', 'bpnd', 'bpnd_zscore']
+    ordering = ['region_name']
+
+
 @api_view(['POST'])
 @permission_classes([AllowAny])
 def initialize_reference_data(request):
@@ -465,13 +657,17 @@ def api_health(request):
     return Response({
         'status': 'ok',
         'service': 'PET Parkinson Diagnosis API',
-        'version': '1.0.0',
+        'version': '2.0.0',
         'timestamp': timezone.now().isoformat(),
         'features': [
             '4D NIfTI PET processing',
-            '2TCM kinetic modeling (PyTorch autograd)',
-            'Levenberg-Marquardt fitting',
+            '2TCM kinetic modeling (Levenberg-Marquardt)',
+            'SRTM simplified reference tissue model',
+            'AICc model comparison and auto-selection',
+            'Multi-region brain analysis (12 regions)',
             'Z-score analysis',
+            'Batch processing mode',
+            'BPND heatmap visualization',
             'PDF report generation',
         ],
     })

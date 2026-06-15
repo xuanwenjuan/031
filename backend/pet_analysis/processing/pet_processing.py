@@ -18,9 +18,11 @@ class TACData:
     voxel_count_reference: int
     image_shape: Tuple[int, ...]
     affine: np.ndarray
+    region_tacs: Optional[Dict[str, np.ndarray]] = None
+    region_voxel_counts: Optional[Dict[str, int]] = None
 
     def to_dict(self) -> Dict[str, Any]:
-        return {
+        result = {
             'time_points': self.time_points.tolist(),
             'striatum_tac': self.striatum_tac.tolist(),
             'reference_tac': self.reference_tac.tolist(),
@@ -29,11 +31,31 @@ class TACData:
             'voxel_count_reference': int(self.voxel_count_reference),
             'image_shape': list(self.image_shape),
         }
+        if self.region_tacs:
+            result['region_tacs'] = {k: v.tolist() for k, v in self.region_tacs.items()}
+        if self.region_voxel_counts:
+            result['region_voxel_counts'] = self.region_voxel_counts
+        return result
 
 
 class PETProcessor:
     STRIATUM_RADIUS_RATIO = 0.08
     REFERENCE_RADIUS_RATIO = 0.06
+
+    BRAIN_REGIONS = {
+        'striatum': {'label': '纹状体 (全)', 'type': 'striatum'},
+        'caudate_left': {'label': '左侧尾状核', 'type': 'caudate', 'side': 'left'},
+        'caudate_right': {'label': '右侧尾状核', 'type': 'caudate', 'side': 'right'},
+        'putamen_left': {'label': '左侧壳核', 'type': 'putamen', 'side': 'left'},
+        'putamen_right': {'label': '右侧壳核', 'type': 'putamen', 'side': 'right'},
+        'nucleus_accumbens': {'label': '伏隔核', 'type': 'nacc'},
+        'thalamus': {'label': '丘脑', 'type': 'thalamus'},
+        'frontal_cortex': {'label': '前额叶皮层', 'type': 'cortex', 'location': 'frontal'},
+        'parietal_cortex': {'label': '顶叶皮层', 'type': 'cortex', 'location': 'parietal'},
+        'temporal_cortex': {'label': '颞叶皮层', 'type': 'cortex', 'location': 'temporal'},
+        'occipital_cortex': {'label': '枕叶皮层', 'type': 'cortex', 'location': 'occipital'},
+        'cerebellum': {'label': '小脑 (参考)', 'type': 'cerebellum'},
+    }
 
     def __init__(self):
         self._nifti_img = None
@@ -150,6 +172,126 @@ class PETProcessor:
                         mask[x, y, z] = 1
         return mask
 
+    def _create_region_masks(self, shape_3d: Tuple[int, int, int]) -> Dict[str, np.ndarray]:
+        masks = {}
+        X, Y, Z = shape_3d
+        cx, cy, cz = X // 2, Y // 2, Z // 2
+        r_striatum = max(2, int(min(X, Y, Z) * self.STRIATUM_RADIUS_RATIO))
+        r_cerebellum = max(2, int(min(X, Y, Z) * self.REFERENCE_RADIUS_RATIO))
+
+        striatum_mask = np.zeros(shape_3d, dtype=np.uint8)
+        for dx, offset in [(-int(X * 0.18), 1), (int(X * 0.18), 2)]:
+            x0, x1 = max(0, cx + dx - r_striatum), min(X, cx + dx + r_striatum + 1)
+            y0, y1 = max(0, cy - r_striatum), min(Y, cy + r_striatum + 1)
+            z0, z1 = max(0, cz - r_striatum), min(Z, cz + r_striatum + 1)
+            for x in range(x0, x1):
+                for y in range(y0, y1):
+                    for z in range(z0, z1):
+                        dist = np.sqrt((x - (cx + dx)) ** 2 + (y - cy) ** 2 + (z - cz) ** 2)
+                        if dist <= r_striatum:
+                            striatum_mask[x, y, z] = offset
+        masks['striatum'] = (striatum_mask > 0).astype(np.uint8)
+
+        caudate_r = int(r_striatum * 0.6)
+        putamen_r = int(r_striatum * 0.7)
+        nacc_r = int(r_striatum * 0.35)
+
+        for side, dx in [('left', -int(X * 0.18)), ('right', int(X * 0.18))]:
+            c_caudate = (cx + dx, int(cy * 0.95), cz)
+            c_putamen = (cx + dx, int(cy * 1.05), int(cz * 0.95))
+            c_nacc = (cx + dx, int(cy * 0.85), int(cz * 0.9))
+
+            caudate_mask = np.zeros(shape_3d, dtype=np.uint8)
+            r = caudate_r
+            for x in range(max(0, c_caudate[0] - r), min(X, c_caudate[0] + r + 1)):
+                for y in range(max(0, c_caudate[1] - r), min(Y, c_caudate[1] + r + 1)):
+                    for z in range(max(0, c_caudate[2] - r), min(Z, c_caudate[2] + r + 1)):
+                        dist = np.sqrt((x - c_caudate[0]) ** 2 + (y - c_caudate[1]) ** 2 + (z - c_caudate[2]) ** 2)
+                        if dist <= r:
+                            caudate_mask[x, y, z] = 1
+            masks[f'caudate_{side}'] = caudate_mask
+
+            putamen_mask = np.zeros(shape_3d, dtype=np.uint8)
+            r = putamen_r
+            for x in range(max(0, c_putamen[0] - r), min(X, c_putamen[0] + r + 1)):
+                for y in range(max(0, c_putamen[1] - r), min(Y, c_putamen[1] + r + 1)):
+                    for z in range(max(0, c_putamen[2] - r), min(Z, c_putamen[2] + r + 1)):
+                        dist = np.sqrt((x - c_putamen[0]) ** 2 + (y - c_putamen[1]) ** 2 + (z - c_putamen[2]) ** 2)
+                        if dist <= r:
+                            putamen_mask[x, y, z] = 1
+            masks[f'putamen_{side}'] = putamen_mask
+
+        nacc_mask = np.zeros(shape_3d, dtype=np.uint8)
+        c_nacc = (cx, int(cy * 0.85), int(cz * 0.9))
+        r = nacc_r
+        for x in range(max(0, c_nacc[0] - r), min(X, c_nacc[0] + r + 1)):
+            for y in range(max(0, c_nacc[1] - r), min(Y, c_nacc[1] + r + 1)):
+                for z in range(max(0, c_nacc[2] - r), min(Z, c_nacc[2] + r + 1)):
+                    dist = np.sqrt((x - c_nacc[0]) ** 2 + (y - c_nacc[1]) ** 2 + (z - c_nacc[2]) ** 2)
+                    if dist <= r:
+                        nacc_mask[x, y, z] = 1
+        masks['nucleus_accumbens'] = nacc_mask
+
+        thalamus_mask = np.zeros(shape_3d, dtype=np.uint8)
+        c_thalamus = (cx, int(cy * 0.95), int(cz * 1.05))
+        r_thalamus = int(r_striatum * 0.65)
+        for x in range(max(0, c_thalamus[0] - r_thalamus), min(X, c_thalamus[0] + r_thalamus + 1)):
+            for y in range(max(0, c_thalamus[1] - r_thalamus), min(Y, c_thalamus[1] + r_thalamus + 1)):
+                for z in range(max(0, c_thalamus[2] - r_thalamus), min(Z, c_thalamus[2] + r_thalamus + 1)):
+                    dist = np.sqrt((x - c_thalamus[0]) ** 2 + (y - c_thalamus[1]) ** 2 + (z - c_thalamus[2]) ** 2)
+                    if dist <= r_thalamus:
+                        thalamus_mask[x, y, z] = 1
+        masks['thalamus'] = thalamus_mask
+
+        cortex_mask = np.zeros(shape_3d, dtype=np.uint8)
+        for x in range(X):
+            for y in range(Y):
+                for z in range(Z):
+                    r_norm = np.sqrt(
+                        ((x - cx) / (X * 0.45)) ** 2 +
+                        ((y - cy) / (Y * 0.40)) ** 2 +
+                        ((z - cz) / (Z * 0.45)) ** 2
+                    )
+                    if 0.65 <= r_norm <= 1.0:
+                        cortex_mask[x, y, z] = 1
+
+        frontal_mask = np.zeros(shape_3d, dtype=np.uint8)
+        parietal_mask = np.zeros(shape_3d, dtype=np.uint8)
+        temporal_mask = np.zeros(shape_3d, dtype=np.uint8)
+        occipital_mask = np.zeros(shape_3d, dtype=np.uint8)
+
+        for x in range(X):
+            for y in range(Y):
+                for z in range(Z):
+                    if cortex_mask[x, y, z]:
+                        y_ratio = y / Y
+                        z_ratio = z / Z
+                        if y_ratio < 0.35:
+                            frontal_mask[x, y, z] = 1
+                        elif y_ratio < 0.6:
+                            parietal_mask[x, y, z] = 1
+                        elif y_ratio < 0.8:
+                            temporal_mask[x, y, z] = 1
+                        else:
+                            occipital_mask[x, y, z] = 1
+
+        masks['frontal_cortex'] = frontal_mask
+        masks['parietal_cortex'] = parietal_mask
+        masks['temporal_cortex'] = temporal_mask
+        masks['occipital_cortex'] = occipital_mask
+
+        cerebellum_mask = np.zeros(shape_3d, dtype=np.uint8)
+        c_cerebellum = (cx, int(Y * 0.72), cz)
+        for x in range(max(0, c_cerebellum[0] - r_cerebellum), min(X, c_cerebellum[0] + r_cerebellum + 1)):
+            for y in range(max(0, c_cerebellum[1] - r_cerebellum), min(Y, c_cerebellum[1] + r_cerebellum + 1)):
+                for z in range(max(0, c_cerebellum[2] - r_cerebellum), min(Z, c_cerebellum[2] + r_cerebellum + 1)):
+                    dist = np.sqrt((x - c_cerebellum[0]) ** 2 + (y - c_cerebellum[1]) ** 2 + (z - c_cerebellum[2]) ** 2)
+                    if dist <= r_cerebellum:
+                        cerebellum_mask[x, y, z] = 1
+        masks['cerebellum'] = cerebellum_mask
+
+        return masks
+
     def _compute_mask_mean(self, mask: np.ndarray, region_label: Optional[int] = None) -> Tuple[np.ndarray, int]:
         if region_label is not None:
             region_mask = (mask == region_label)
@@ -174,7 +316,17 @@ class PETProcessor:
 
         return tac, n_voxels
 
-    def extract_tacs(self) -> TACData:
+    def extract_multi_region_tacs(self) -> Dict[str, np.ndarray]:
+        self._validate_data()
+        shape_3d = self._get_3d_shape()
+        region_masks = self._create_region_masks(shape_3d)
+        region_tacs = {}
+        for region_name, mask in region_masks.items():
+            tac, n_voxels = self._compute_mask_mean(mask)
+            region_tacs[region_name] = tac
+        return region_tacs
+
+    def extract_tacs(self, multi_region: bool = False) -> TACData:
         self._validate_data()
 
         num_frames = self._get_num_frames()
@@ -212,6 +364,20 @@ class PETProcessor:
                                  mode='edge')
             time_points[-1] = time_points[-2] + 1.0 if len(time_points) > 1 else 1.0
 
+        region_tacs = None
+        region_voxel_counts = None
+        if multi_region:
+            region_tacs = {}
+            region_voxel_counts = {}
+            region_masks = self._create_region_masks(shape_3d)
+            for rname, rmask in region_masks.items():
+                rtac, rn = self._compute_mask_mean(rmask)
+                region_tacs[rname] = rtac
+                region_voxel_counts[rname] = rn
+            if 'cerebellum' in region_tacs:
+                reference_tac = region_tacs['cerebellum']
+                n_ref = region_voxel_counts['cerebellum']
+
         return TACData(
             time_points=time_points,
             striatum_tac=striatum_tac,
@@ -221,6 +387,8 @@ class PETProcessor:
             voxel_count_reference=n_ref,
             image_shape=shape_3d,
             affine=self._affine if self._affine is not None else np.eye(4),
+            region_tacs=region_tacs,
+            region_voxel_counts=region_voxel_counts,
         )
 
     @staticmethod
@@ -333,7 +501,7 @@ class PETProcessor:
         return save_path, tac_data
 
 
-def process_pet_file(file_path: str) -> TACData:
+def process_pet_file(file_path: str, multi_region: bool = False) -> TACData:
     processor = PETProcessor()
     processor.load_nifti(file_path)
-    return processor.extract_tacs()
+    return processor.extract_tacs(multi_region=multi_region)
